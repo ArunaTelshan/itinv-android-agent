@@ -86,8 +86,7 @@ class ServerConfigStore @Inject constructor(@ApplicationContext private val cont
 
     /** IT Inventory: the server's other https addresses (from its signed check-in answers), in order. */
     fun fallbacks(): List<String> =
-        prefs.getString(KEY_FALLBACKS, null)?.split('
-')?.filter { it.isNotBlank() }.orEmpty()
+        prefs.getString(KEY_FALLBACKS, null)?.split(SEP)?.filter { it.isNotBlank() }.orEmpty()
 
     /** Keep the addresses a signed check-in named (https only, at most [MAX_FALLBACKS], not the main one). */
     fun saveFallbacks(urls: List<String>) {
@@ -96,8 +95,7 @@ class ServerConfigStore @Inject constructor(@ApplicationContext private val cont
             .filter { it.startsWith("https://") && it != main }
             .distinct()
             .take(MAX_FALLBACKS)
-        val value = keep.joinToString("
-")
+        val value = keep.joinToString(SEP)
         if (value != prefs.getString(KEY_FALLBACKS, null).orEmpty()) prefs.edit().putString(KEY_FALLBACKS, value).apply()
     }
 
@@ -110,6 +108,7 @@ class ServerConfigStore @Inject constructor(@ApplicationContext private val cont
         const val TAG = "ServerConfigStore"
         const val KEY_FALLBACKS = "itinv_fallbacks"
         const val MAX_FALLBACKS = 5
+        const val SEP = "|"
     }
 }
 
