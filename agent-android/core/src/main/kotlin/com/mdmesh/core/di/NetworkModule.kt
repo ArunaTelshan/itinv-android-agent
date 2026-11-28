@@ -4,6 +4,7 @@ import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFact
 import com.mdmesh.core.BuildConfig
 import com.mdmesh.core.config.ServerConfigStore
 import com.mdmesh.core.net.BaseUrlInterceptor
+import com.mdmesh.core.net.ReplySignatureInterceptor
 import com.mdmesh.core.net.MdmApi
 import com.mdmesh.proto.ProtocolJson
 import dagger.Module
@@ -43,6 +44,8 @@ object NetworkModule {
             // Resolve the real server (provisioned at enrollment) per-request, so the Retrofit base
             // below is only a placeholder and one APK serves every deployment.
             .addInterceptor(BaseUrlInterceptor(serverConfig))
+            // IT Inventory: use only answers signed by this device's server (and learn its other addresses).
+            .addInterceptor(ReplySignatureInterceptor { serverConfig.saveFallbacks(it) })
             .addInterceptor(logging)
             // OkHttp's default 10 s gave up on a busy server's answer, and with it on the commands in it.
             .readTimeout(API_READ_TIMEOUT_S, TimeUnit.SECONDS)

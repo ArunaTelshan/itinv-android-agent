@@ -1,8 +1,10 @@
 package com.mdmesh.core.net
 
 import com.mdmesh.core.config.ServerConfigStore
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 
@@ -18,22 +20,44 @@ import java.io.IOException
  * An address that can't be parsed fails the request with [InvalidServerAddressException] naming it. It used to fall
  * through to the placeholder, which sent a device provisioned with a broken address to the baked default host.
  */
-class BaseUrlInterceptor(private val baseUrl: () -> String) : Interceptor {
+class BaseUrlInterceptor(
+    private val baseUrl: () -> String,
+    /** IT Inventory: the server's other addresses, tried in turn when the main one fails (network error, unsigned answer). */
+    private val fallbacks: () -> List<String> = { emptyList() },
+) : Interceptor {
 
-    constructor(serverConfig: ServerConfigStore) : this({ serverConfig.baseUrl() })
+    constructor(serverConfig: ServerConfigStore) : this({ serverConfig.baseUrl() }, { serverConfig.fallbacks() })
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val raw = baseUrl()
         val configured = raw.toHttpUrlOrNull() ?: throw InvalidServerAddressException(raw)
         val req = chain.request()
-        val prefix = configured.encodedPath.trimEnd('/')
+        try {
+            return chain.proceed(rewrite(req, configured))
+        } catch (e: IOException) {
+            var last: IOException = e
+            for (alt in fallbacks()) {
+                val url = alt.toHttpUrlOrNull() ?: continue
+                if (url.scheme != "https" || url == configured) continue
+                try {
+                    return chain.proceed(rewrite(req, url))
+                } catch (e2: IOException) {
+                    last = e2
+                }
+            }
+            throw last
+        }
+    }
+
+    private fun rewrite(req: Request, server: HttpUrl): Request {
+        val prefix = server.encodedPath.trimEnd('/')
         val newUrl = req.url.newBuilder()
-            .scheme(configured.scheme)
-            .host(configured.host)
-            .port(configured.port)
+            .scheme(server.scheme)
+            .host(server.host)
+            .port(server.port)
             .encodedPath(prefix + req.url.encodedPath)
             .build()
-        return chain.proceed(req.newBuilder().url(newUrl).build())
+        return req.newBuilder().url(newUrl).build()
     }
 }
 

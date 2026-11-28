@@ -84,6 +84,23 @@ class ServerConfigStore @Inject constructor(@ApplicationContext private val cont
         return prefs.edited(saved).commit() && mirror.edited(saved).commit() && valid
     }
 
+    /** IT Inventory: the server's other https addresses (from its signed check-in answers), in order. */
+    fun fallbacks(): List<String> =
+        prefs.getString(KEY_FALLBACKS, null)?.split('
+')?.filter { it.isNotBlank() }.orEmpty()
+
+    /** Keep the addresses a signed check-in named (https only, at most [MAX_FALLBACKS], not the main one). */
+    fun saveFallbacks(urls: List<String>) {
+        val main = baseUrl()
+        val keep = urls.mapNotNull { ServerUrls.normalize(it) }
+            .filter { it.startsWith("https://") && it != main }
+            .distinct()
+            .take(MAX_FALLBACKS)
+        val value = keep.joinToString("
+")
+        if (value != prefs.getString(KEY_FALLBACKS, null).orEmpty()) prefs.edit().putString(KEY_FALLBACKS, value).apply()
+    }
+
     private companion object {
         const val FILE = "mdm_server"
         const val KEY = "base_url"
@@ -91,6 +108,8 @@ class ServerConfigStore @Inject constructor(@ApplicationContext private val cont
         const val KEY_RULES = "base_url_rules"
         const val RULES = 1
         const val TAG = "ServerConfigStore"
+        const val KEY_FALLBACKS = "itinv_fallbacks"
+        const val MAX_FALLBACKS = 5
     }
 }
 

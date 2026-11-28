@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Status bar icon for the "Device management active" notification: the v2 mark (a square), white on transparent.
-    Android draws only the alpha channel and tints it; CheckInService sets the accent colour.
+    IT Inventory: status bar icon for the "Device management active" notification, the shield with a check mark cut
+    out, white on transparent. Android draws only the alpha channel and tints it.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
@@ -10,5 +10,6 @@
     android:viewportHeight="24">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M5,5h14v14h-14z" />
+        android:fillType="evenOdd"
+        android:pathData="M12,2.5 L19.5,5.4 L19.5,11 C19.5,15.8 16.4,19 12,20.8 C7.6,19 4.5,15.8 4.5,11 L4.5,5.4 Z M8.2,11.6 L9.9,9.9 L11.3,11.3 L14.9,7.7 L16.6,9.4 L11.3,14.7 Z" />
 </vector>
