@@ -29,8 +29,9 @@ class ServerUrlsTest {
     }
 
     @Test
-    fun `a path, query or fragment is reduced to the origin both channels use`() {
-        assertEquals("https://mdm.example.org", ServerUrls.normalize("https://mdm.example.org/rest/?x=1#y"))
+    fun `a path is kept, query and fragment are dropped`() {
+        assertEquals("https://mdm.example.org/rest", ServerUrls.normalize("https://mdm.example.org/rest/?x=1#y"))
+        assertEquals("https://mdm.example.org/inventory", ServerUrls.normalize("https://mdm.example.org/inventory/"))
     }
 
     @Test

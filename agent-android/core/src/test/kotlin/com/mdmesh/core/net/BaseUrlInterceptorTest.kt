@@ -34,6 +34,12 @@ class BaseUrlInterceptorTest {
     }
 
     @Test
+    fun `a server under a folder gets the folder in front of the request path`() {
+        assertEquals("https://acme.test/inventory/rest/public/agent/v1/enroll", sentTo("https://acme.test/inventory"))
+        assertEquals("https://acme.test/inventory/rest/public/agent/v1/enroll", sentTo("https://acme.test/inventory/"))
+    }
+
+    @Test
     fun `an unusable address fails the request naming it instead of using the placeholder`() {
         try {
             sentTo("mdm.acme.test/oops")

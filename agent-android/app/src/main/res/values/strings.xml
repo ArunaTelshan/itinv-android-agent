@@ -2,14 +2,14 @@
 <resources>
     <!-- Launcher, Settings > Apps, device-admin list. Only the label: package, signing and component names
          don't depend on it (see AppIdentityTest). -->
-    <string name="app_name" translatable="false">MDMesh</string>
+    <string name="app_name" translatable="false">IT Inventory Agent</string>
     <string name="device_admin_description">Lets this organisation manage the device: apply policies, manage apps, and run remote support.</string>
     <string name="checkin_notification_channel">Device management</string>
     <string name="checkin_notification_title">Device management active</string>
     <string name="checkin_notification_text">Keeping this device in sync with your organisation.</string>
 
     <!-- Shared -->
-    <string name="brand_name" translatable="false">MDMesh</string>
+    <string name="brand_name" translatable="false">IT Inventory</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_ok">OK</string>
 
@@ -23,10 +23,10 @@
     <string name="status_copy_device_id">Copy device ID</string>
     <string name="status_copy_server">Copy server address</string>
     <string name="status_copied">Copied</string>
-    <string name="status_managed_by">Managed by MDMesh</string>
+    <string name="status_managed_by">Managed by your IT team</string>
     <string name="status_device_owner_active">Device Owner is active.</string>
     <string name="status_not_managed">Not managed</string>
-    <string name="status_not_managed_body">MDMesh isn\'t the Device Owner, so it can\'t manage this device.</string>
+    <string name="status_not_managed_body">IT Inventory Agent isn\'t the Device Owner, so it can\'t manage this device.</string>
     <string name="status_kiosk_on">Active</string>
     <string name="status_kiosk_off">Off</string>
     <string name="status_kiosk_body_locked">This device is locked to the kiosk.</string>
@@ -46,13 +46,13 @@
     <string name="kiosk_return_title">Return to kiosk?</string>
     <string name="kiosk_return_message">The device locks to the kiosk again. To leave it, you\'ll need the exit PIN.</string>
     <string name="kiosk_return_no_exit_title">Lock with no way out here?</string>
-    <string name="kiosk_return_no_exit_message">This kiosk has no exit on the device. Once it locks, only an admin in the MDMesh console can unlock it, and only while the device is online.</string>
+    <string name="kiosk_return_no_exit_message">This kiosk has no exit on the device. Once it locks, only IT can unlock it from the inventory, and only while the device is online.</string>
     <string name="kiosk_return_no_exit_confirm">Lock anyway</string>
     <string name="kiosk_return_failed">Could not restore kiosk. Please try again.</string>
     <string name="kiosk_return_unsupported">Kiosk is not supported on this device.</string>
 
     <!-- Kiosk launcher -->
-    <string name="kiosk_header">MDMesh Kiosk</string>
+    <string name="kiosk_header">Kiosk</string>
     <string name="kiosk_loading">Loading…</string>
     <!-- Splash while the single kiosk app opens; %1$s = the app's name. -->
     <string name="kiosk_opening">Opening %1$s…</string>

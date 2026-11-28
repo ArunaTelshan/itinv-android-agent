@@ -21,8 +21,8 @@ import kotlin.math.roundToInt
 @Config(sdk = [24, 30, 33, 34, 35], application = Application::class)
 class DialogWindowWidthTest {
 
-    private val long = "This kiosk has no exit on the device. Once it locks, only an admin in the MDMesh console " +
-        "can unlock it, and only while the device is online. ".repeat(3)
+    private val long = "This kiosk has no exit on the device. Once it locks, only IT can unlock it from the inventory " +
+        ", and only while the device is online. ".repeat(3)
 
     private fun shownWidths(): List<Pair<String, Int>> {
         val activity = DialogHost.activity()

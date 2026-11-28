@@ -19,14 +19,14 @@ class AppIdentityTest {
 
     private fun read(path: String): String = File(root, path).also { assertTrue("missing $it", it.isFile) }.readText()
 
-    @Test fun `the label is MDMesh and comes from app_name`() {
-        assertEquals("MDMesh", StringsXml["app_name"])
+    @Test fun `the label is IT Inventory Agent and comes from app_name`() {
+        assertEquals("IT Inventory Agent", StringsXml["app_name"])
         assertTrue(read("app/src/main/AndroidManifest.xml").contains("android:label=\"@string/app_name\""))
     }
 
-    @Test fun `applicationId and namespace are unchanged`() {
+    @Test fun `applicationId is ours and namespace is unchanged`() {
         val gradle = read("app/build.gradle.kts")
-        assertTrue(gradle.contains("applicationId = \"com.mdmesh.agent\""))
+        assertTrue(gradle.contains("applicationId = \"com.itinventory.agent\""))
         assertTrue(gradle.contains("namespace = \"com.mdmesh.agent\""))
     }
 

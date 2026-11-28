@@ -72,7 +72,7 @@ class EnrollmentFailureTest {
             SSLPeerUnverifiedException("Hostname mdm.acme.test not verified") to "certificate is for a different name",
             SSLHandshakeException("java.security.cert.CertPathValidatorException: Trust anchor for certification " +
                 "path not found.") to "doesn't trust the server mdm.acme.test's certificate",
-            http(404) to "isn't an MDMesh server (HTTP 404)",
+            http(404) to "isn't the IT inventory server (HTTP 404)",
             http(403) to "The server mdm.acme.test refused the request (HTTP 403). Trying again automatically.",
             java.net.NoRouteToHostException("no route") to "Can't connect to the server mdm.acme.test",
             javax.net.ssl.SSLException("Hostname mdm.acme.test not verified") to "certificate is for a different name",
@@ -80,7 +80,7 @@ class EnrollmentFailureTest {
                 "If this Wi-Fi asks you to sign in, sign in first",
             UnknownServiceException("protocol not supported") to EnrollmentFailure.UNEXPECTED,
             http(502) to "has a problem (HTTP 502)",
-            SerializationException("Unexpected JSON token") to "didn't come from an MDMesh server",
+            SerializationException("Unexpected JSON token") to "didn't come from the IT inventory server",
             IllegalStateException("boom at https://internal.example/x") to EnrollmentFailure.UNEXPECTED,
         )
         cases.forEach { (t, expected) ->

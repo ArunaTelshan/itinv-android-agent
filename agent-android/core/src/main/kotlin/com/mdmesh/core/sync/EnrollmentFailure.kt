@@ -29,7 +29,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
 object EnrollmentFailure {
 
     /** Shown when the device has no enrollment code at all. */
-    const val NO_CODE = "This device has no enrollment code: it wasn't set up with an MDMesh QR code. " +
+    const val NO_CODE = "This device has no enrollment code: it wasn't set up with an enrolment QR code from the IT inventory. " +
         "Factory-reset it and scan a QR code from the console's Enroll page."
 
     /** Shown next to the device id once the server refused its credentials and had nothing to resume. */
@@ -122,13 +122,13 @@ object EnrollmentFailure {
         },
         Rule({ it.t is HttpException }) { httpWords(it, (it.t as HttpException).code()) },
         Rule({ it.t is SerializationException }) {
-            "The answer didn't come from an MDMesh server. If this Wi-Fi asks you to sign in, sign in first; " +
+            "The answer didn't come from the IT inventory server. If this Wi-Fi asks you to sign in, sign in first; " +
                 "otherwise check the server address in the QR code."
         },
     )
 
     private fun httpWords(f: Failure, code: Int): String = when {
-        code == HTTP_NOT_FOUND -> "${f.serverCap} answers, but isn't an MDMesh server (HTTP $code). Check the " +
+        code == HTTP_NOT_FOUND -> "${f.serverCap} answers, but isn't the IT inventory server (HTTP $code). Check the " +
             "server address in the QR code."
         code >= HTTP_SERVER_ERROR -> "${f.serverCap} has a problem (HTTP $code). Trying again automatically."
         else -> "${f.serverCap} refused the request (HTTP $code). Trying again automatically."

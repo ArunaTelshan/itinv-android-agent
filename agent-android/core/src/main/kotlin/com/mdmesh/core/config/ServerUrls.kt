@@ -5,9 +5,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * The one rule for what a server address is. The QR's `com.mdmesh.SERVER_URL` is typed or derived by people and
- * consoles, so it can come with spaces, a trailing slash, no scheme, or a path. The agent talks to the server at the
- * root of its origin (REST under `/rest/…`, the wake socket under `/agent/ws/…`), so the address is reduced to
- * `scheme://host[:port]`; both channels then always reach the same place.
+ * consoles, so it can come with spaces, a trailing slash or no scheme. The address is reduced to
+ * `scheme://host[:port][/path]` (query and fragment dropped, no trailing slash): the server may live under a folder
+ * (`https://host/inventory`), and both channels (REST under `<base>/rest/…`, the wake socket under `<base>/agent/ws/…`)
+ * then reach the same place.
+ *
+ * Modified for IT Inventory: keep the path (MDMesh reduced the address to the origin).
  */
 object ServerUrls {
 
@@ -56,6 +59,7 @@ object ServerUrls {
     private fun origin(url: HttpUrl): String {
         val defaultPort = HttpUrl.defaultPort(url.scheme)
         val host = if (':' in url.host) "[${url.host}]" else url.host // IPv6 literal
-        return if (url.port == defaultPort) "${url.scheme}://$host" else "${url.scheme}://$host:${url.port}"
+        val origin = if (url.port == defaultPort) "${url.scheme}://$host" else "${url.scheme}://$host:${url.port}"
+        return origin + url.encodedPath.trimEnd('/')
     }
 }

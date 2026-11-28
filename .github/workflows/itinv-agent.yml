@@ -1,0 +1,130 @@
+# IT Inventory Android agent: build + test on every change to the agent, and a signed release on a tag
+# `agent-vX.Y.Z`. The release publishes the APK and android-agent.json (version, versionCode, sha256, signing
+# checksum), which the inventory server pins and downloads (Settings -> Android -> Get agent).
+#
+# Secrets (repo Actions secrets): MDM_RELEASE_STORE_B64, MDM_RELEASE_STORE_PASSWORD, MDM_RELEASE_KEY_ALIAS,
+# MDM_RELEASE_KEY_PASSWORD. The signed APK must carry exactly the checksum in itinv/agent-signature-checksum.
+name: itinv-agent
+
+on:
+  push:
+    branches: [main]
+    tags: ["agent-v*"]
+    paths-ignore: ["web/**", "server/**", "supervisor/**", "docs/**", "*.md"]
+  pull_request:
+    paths: ["agent-android/**", "proto/**", "itinv/**", ".github/workflows/itinv-agent.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: itinv-agent-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd  # v4.0.4
+        with:
+          packages: platform-tools
+      - uses: ./.github/actions/ci-kit/setup-gradle
+        with:
+          java-version: "17"
+
+      - name: Version from the tag
+        id: ver
+        env:
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "${REF#refs/tags/agent-v}" != "$REF" ]; then
+            V="${REF_NAME#agent-v}"
+            echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::tag must be agent-vX.Y.Z"; exit 1; }
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            V="1.0.0"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "code=$(release/version.sh "$V")" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests + debug build
+        if: steps.ver.outputs.release != 'true'
+        working-directory: agent-android
+        run: ./gradlew --no-daemon :proto:test :core:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Decode release keystore
+        if: steps.ver.outputs.release == 'true'
+        env:
+          STORE_B64: ${{ secrets.MDM_RELEASE_STORE_B64 }}
+        run: printf '%s' "$STORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+
+      - name: Test + assemble signed release
+        if: steps.ver.outputs.release == 'true'
+        working-directory: agent-android
+        env:
+          MDM_RELEASE_STORE_FILE: ${{ runner.temp }}/release.p12
+          MDM_RELEASE_STORE_PASSWORD: ${{ secrets.MDM_RELEASE_STORE_PASSWORD }}
+          MDM_RELEASE_KEY_ALIAS: ${{ secrets.MDM_RELEASE_KEY_ALIAS }}
+          MDM_RELEASE_KEY_PASSWORD: ${{ secrets.MDM_RELEASE_KEY_PASSWORD }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          CODE: ${{ steps.ver.outputs.code }}
+        run: |
+          ./gradlew --no-daemon :proto:test :core:test :app:assembleRelease \
+            -PmdmBaseUrl=https://server.invalid/ -PversionName="$VERSION" -PversionCode="$CODE"
+
+      - name: Check signing checksum + write android-agent.json
+        if: steps.ver.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          CODE: ${{ steps.ver.outputs.code }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          APK=itinv-agent-$VERSION.apk
+          cp agent-android/app/build/outputs/apk/release/app-release.apk "$APK"
+          CK=$(release/apk-checksum.sh "$APK")
+          WANT=$(grep -Ev '^[[:space:]]*(#|$)' itinv/agent-signature-checksum)
+          [ "$CK" = "$WANT" ] || { echo "::error::APK signed with $CK, expected $WANT; nothing published"; exit 1; }
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          SIZE=$(stat -c %s "$APK")
+          python3 - "$VERSION" "$CODE" "$SHA" "$CK" "$SIZE" "$REPO" "$TAG" "$APK" > android-agent.json <<'PY'
+          import json, sys
+          v, code, sha, ck, size, repo, tag, apk = sys.argv[1:]
+          print(json.dumps({
+              "format": "itinv-android-agent-1",
+              "package": "com.itinventory.agent",
+              "component": "com.itinventory.agent/com.mdmesh.agent.admin.AdminReceiver",
+              "version": v, "versionCode": int(code), "sha256": sha, "size": int(size),
+              "signatureChecksum": ck,
+              "url": "https://github.com/%s/releases/download/%s/%s" % (repo, tag, apk),
+          }, indent=2))
+          PY
+          cat android-agent.json
+          echo "APK=$APK" >> "$GITHUB_ENV"
+
+      - name: Publish release
+        if: steps.ver.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" "$APK" android-agent.json -R "$GITHUB_REPOSITORY" \
+            --title "IT Inventory Agent ${TAG#agent-v}" \
+            --notes "Signed Android agent for IT Inventory. Pin android-agent.json in the inventory (includes/android_agent.json)."
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: agent-apk
+          path: |
+            agent-android/app/build/outputs/apk/**/*.apk
+            android-agent.json
+          if-no-files-found: ignore

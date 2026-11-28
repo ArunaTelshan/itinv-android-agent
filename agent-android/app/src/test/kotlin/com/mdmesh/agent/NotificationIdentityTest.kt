@@ -27,7 +27,7 @@ class NotificationIdentityTest {
         assertEquals("Device management", StringsXml["checkin_notification_channel"])
         assertEquals("Device management active", StringsXml["checkin_notification_title"])
         val core = read("core/src/main/res/values/strings.xml")
-        assertTrue(core.contains("<string name=\"alert_notification_channel\">MDMesh alerts</string>"))
+        assertTrue(core.contains("<string name=\"alert_notification_channel\">IT alerts</string>"))
         assertTrue(alerts.contains("R.string.alert_notification_channel"))
     }
 

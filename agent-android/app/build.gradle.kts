@@ -14,7 +14,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.mdmesh.agent"
+        // IT Inventory: our own package id, fixed forever (the Device Owner binding and updates depend on it).
+        applicationId = "com.itinventory.agent"
         minSdk = 24
         targetSdk = 35
         // Release CI overrides these from the git tag (see release/version.sh); the defaults are the

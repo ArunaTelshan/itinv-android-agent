@@ -33,6 +33,6 @@ class KioskReturnPromptTest {
         }
         assertEquals("Lock anyway", StringsXml["kiosk_return_no_exit_confirm"])
         val message = StringsXml["kiosk_return_no_exit_message"]
-        assertTrue(message, message.contains("only an admin in the MDMesh console"))
+        assertTrue(message, message.contains("only IT can unlock it from the inventory"))
     }
 }
