@@ -66,6 +66,11 @@
         android:theme="@style/Theme.MdmAgent"
         tools:targetApi="35">
 
+        <!-- IT Inventory: no accessibility service in the agent. Play Protect (fraud protection rules, 2026) blocks
+             unknown apps that declare one, which made QR provisioning fail. Remote control's input service will ship in
+             a separate companion app. -->
+        <service android:name="com.mdmesh.remote.InputInjectionService" tools:node="remove" />
+
         <!-- App-drawer status screen (real managed state). Not HOME — the kiosk launcher owns HOME. -->
         <activity
             android:name=".MainActivity"
