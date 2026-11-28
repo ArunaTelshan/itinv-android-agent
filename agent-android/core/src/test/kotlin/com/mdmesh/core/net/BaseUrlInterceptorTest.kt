@@ -16,7 +16,7 @@ class BaseUrlInterceptorTest {
     private fun sentTo(base: String): String {
         var seen = ""
         val client = OkHttpClient.Builder()
-            .addInterceptor(BaseUrlInterceptor { base })
+            .addInterceptor(BaseUrlInterceptor({ base }))
             .addInterceptor { chain ->
                 seen = chain.request().url.toString()
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
