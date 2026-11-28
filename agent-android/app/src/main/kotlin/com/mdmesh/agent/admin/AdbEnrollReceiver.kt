@@ -48,6 +48,14 @@ class AdbEnrollReceiver : BroadcastReceiver() {
                     return@launch
                 }
                 AdminReceiver.setStableOrganizationId(context)
+                // QR setup grants these in AdminPolicyComplianceActivity; ADB setup has no such step, so serial and IMEI
+                // (used to match the device to its asset) would never be reported.
+                val admin = AdminReceiver.componentName(context)
+                for (p in listOf(android.Manifest.permission.READ_PHONE_STATE, android.Manifest.permission.READ_PHONE_NUMBERS)) {
+                    runCatching {
+                        dpm.setPermissionGrantState(admin, context.packageName, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
+                    }
+                }
                 ServerConfigStore(context.applicationContext).save(server)
                 stores.enrollTokenStore().save(token)
                 CheckInWorker.schedule(context)
