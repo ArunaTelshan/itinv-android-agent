@@ -92,9 +92,9 @@ class ServerUrlsTest {
 
     @Test
     fun `an address an older agent saved keeps its old meaning`() {
-        // Parsed then: the same server (REST already used only scheme, host and port).
+        // Parsed then: the same server. IT Inventory keeps the path (no older IT Inventory agents saved one otherwise).
         assertEquals(
-            "https://a.example.org",
+            "https://a.example.org/mdm",
             ServerUrls.effective("https://a.example.org/mdm/", true, "https://b.test/"),
         )
         // Not parseable then: requests went to the baked address, and still do (no move to another server).
