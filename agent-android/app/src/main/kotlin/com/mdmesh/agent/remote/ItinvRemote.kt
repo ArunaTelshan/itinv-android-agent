@@ -185,6 +185,11 @@ class RemoteCaptureService : Service() {
     private var atFloor = 0
     private var goodSince = 0L
     private var holdUntil = 0L
+    private var keyLeft = 0L          // bytes of the last key frame that may still be waiting to go (a burst, not congestion)
+    private var lastKeySize = 0L
+    private var lastPongAt = 0L
+    private var stalled = false
+    private var lastLevelAt = 0L
     private var nextTick = 0L
     private var nextStat = 0L
 
@@ -327,6 +332,7 @@ class RemoteCaptureService : Service() {
             val r = now - c
             if (r < 0) return
             rtt = r
+            lastPongAt = now
             // the link's own delay: the lowest round trip of the last 10-20 s
             if (now - baseAt > BASE_WINDOW_MS) { basePrev = baseCur; baseCur = Long.MAX_VALUE; baseAt = now }
             if (r < baseCur) baseCur = r
@@ -385,7 +391,7 @@ class RemoteCaptureService : Service() {
         if (!rtcActive) runCatching { display?.resize(ww, hh, dpi); display?.surface = surf }
         codec = enc; surface = surf; csd = null
         runCatching { old?.stop() }; runCatching { old?.release() }; runCatching { oldSurf?.release() }
-        level = i; bitrate = br; w = ww; h = hh
+        level = i; bitrate = br; w = ww; h = hh; lastLevelAt = now; keyLeft = 0
         needKey = false; keyAsked = false; atFloor = 0
         holdUntil = now + 2000; goodSince = now; lastDown = now; lastUp = now
         socket?.send(infoJson())
@@ -419,18 +425,26 @@ class RemoteCaptureService : Service() {
             ws.send(JSONObject().put("t", "stat").put("d", d).put("kbps", bitrate / 1000).put("lv", level).put("lvs", LEVELS.size)
                 .put("fps", levelFps(LEVELS[level])).put("w", w).put("h", h).put("drop", dropped).toString())
         }
+        // the network stopped answering altogether (Wi-Fi gap): no bitrate can help, so change nothing; after it, wait
+        // 2 s for the backlog of late answers to clear before judging the link again
+        val pongAge = synchronized(lock) { if (lastPongAt == 0L) 0L else now - lastPongAt }
+        if (d > STALL_MS && pongAge > 2000) { stalled = true; goodSince = now; return }
+        if (stalled) { stalled = false; holdUntil = now + 2000 }
         if (now < holdUntil) return
 
+        // video waiting to go, in ms of the current bitrate, leaving out a key frame that just went in (a burst)
+        keyLeft = minOf(keyLeft, q)
+        val qMs = maxOf(0L, q - keyLeft) * 8000 / maxOf(bitrate, 1)
         val extra = if (d >= 0 && b >= 0) d - b else 0L
-        val congested = q > SOFT_QUEUE || extra > maxOf(150L, b / 2)
-        val clear = q < CLEAR_QUEUE && extra < 60
+        val congested = qMs > QUEUE_MS || extra > maxOf(150L, b / 2)
+        val clear = qMs < 100 && extra < 60
         val lv = LEVELS[level]
         if (congested) {
             goodSince = now
             if (now - lastDown < 600) return
             lastDown = now
             if (bitrate <= lv.min) {
-                if (++atFloor >= 2 && level < LEVELS.size - 1) applyLevel(level + 1, now)
+                if (++atFloor >= 2 && level < LEVELS.size - 1 && now - lastLevelAt > 4000) applyLevel(level + 1, now)
             } else {
                 setBitrate(maxOf(lv.min, (bitrate * 0.75).toInt()))
             }
@@ -489,7 +503,7 @@ class RemoteCaptureService : Service() {
             val ws = socket ?: continue
             val q = ws.queueSize()
             if (key) { needKey = false; keyAsked = false }
-            else if (needKey || q > HARD_QUEUE) {
+            else if (needKey || q > maxOf(HARD_QUEUE, lastKeySize * 2)) {
                 // the link is behind: skip frames (they would only arrive late) until a fresh key frame fits
                 if (!needKey) { needKey = true; keyAsked = false }
                 dropped++
@@ -499,6 +513,7 @@ class RemoteCaptureService : Service() {
             val payload = if (key && csd != null) csd!! + bytes else bytes
             send(if (key) 1 else 2, info.presentationTimeUs, payload)
             sentBytes += payload.size
+            if (key) { keyLeft = payload.size.toLong(); lastKeySize = keyLeft }
         }
     }
 
@@ -592,8 +607,8 @@ class RemoteCaptureService : Service() {
         private const val TICK_MS = 500L
         private const val BASE_WINDOW_MS = 10_000L
         private const val SNDBUF = 64 * 1024
-        private const val CLEAR_QUEUE = 4L * 1024        // nothing waiting: room to grow
-        private const val SOFT_QUEUE = 32L * 1024        // frames start to wait: lower the bitrate
+        private const val QUEUE_MS = 400L                // frames wait longer than this to go: lower the bitrate
+        private const val STALL_MS = 2500L               // no answer at all for this long: the network paused
         private const val HARD_QUEUE = 128L * 1024       // too far behind: skip frames until a key frame
         private const val RESUME_QUEUE = 16L * 1024      // caught up: ask for that key frame
     }
