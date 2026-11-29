@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IT Inventory Remote Support</string>
+    <string name="service_label">IT Inventory Remote Support</string>
+    <string name="service_description">Lets your IT team tap, swipe and type on this device while they help you in a remote support session. It does nothing at other times. Every session shows a notice with a Stop button.</string>
+</resources>

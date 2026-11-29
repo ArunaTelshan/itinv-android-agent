@@ -190,7 +190,7 @@ class RemoteCaptureService : Service() {
             Request.Builder().url(s.url).header("Authorization", "Bearer " + s.token).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    webSocket.send(JSONObject().put("t", "info").put("w", w).put("h", h).toString())
+                    webSocket.send(JSONObject().put("t", "info").put("w", w).put("h", h).put("control", assistReady()).toString())
                     keyFrame()
                 }
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -198,6 +198,8 @@ class RemoteCaptureService : Service() {
                     when (t) {
                         "key" -> keyFrame()
                         "stop" -> main.post { stopAll("stopped by IT") }
+                        // the technician's input: performed by IT Inventory Remote Support (accessibility service)
+                        "tap", "long", "swipe", "in", "text", "enter" -> sendInput(text)
                     }
                 }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { main.post { stopAll("closed") } }
@@ -214,6 +216,18 @@ class RemoteCaptureService : Service() {
         worker = t
         Handler(t.looper).post { drain(enc) }
         main.postDelayed({ stopAll("time limit") }, MAX_SESSION_MS)
+    }
+
+    /** IT Inventory Remote Support is installed and switched on (Settings -> Accessibility). */
+    private fun assistReady(): Boolean = runCatching {
+        android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            .orEmpty().contains("$ASSIST_PKG/")
+    }.getOrDefault(false)
+
+    private fun sendInput(json: String) {
+        // "in" is a key ({"t":"in","k":"back"}): the Remote Support app calls it "key"
+        val payload = if (json.contains("\"t\":\"in\"")) json.replace("\"t\":\"in\"", "\"t\":\"key\"") else json
+        sendBroadcast(Intent(ASSIST_ACTION).setPackage(ASSIST_PKG).putExtra("json", payload), ASSIST_PERMISSION)
     }
 
     private fun keyFrame() {
@@ -290,6 +304,9 @@ class RemoteCaptureService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.itinventory.agent.remote.STOP"
+        private const val ASSIST_PKG = "com.itinventory.assist"
+        private const val ASSIST_ACTION = "com.itinventory.assist.INPUT"
+        private const val ASSIST_PERMISSION = "com.itinventory.permission.REMOTE_INPUT"
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         private const val CHANNEL = "itinv_remote"

@@ -22,6 +22,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- IT Inventory: remote assistance (screen sharing to IT) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- IT Inventory: send remote-assistance input to the Remote Support app (same signing key only). Defined here too,
+         so it exists whichever app is installed first. -->
+    <permission android:name="com.itinventory.permission.REMOTE_INPUT" android:protectionLevel="signature" />
+    <uses-permission android:name="com.itinventory.permission.REMOTE_INPUT" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Keep the wake channel reachable while parked (request battery-optimization exemption). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />

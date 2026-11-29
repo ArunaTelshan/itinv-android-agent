@@ -57,7 +57,7 @@ jobs:
       - name: Unit tests + debug build
         if: steps.ver.outputs.release != 'true'
         working-directory: agent-android
-        run: ./gradlew --no-daemon :proto:test :core:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew --no-daemon :proto:test :core:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :assist:assembleDebug
 
       - name: Decode release keystore
         if: steps.ver.outputs.release == 'true'
@@ -76,7 +76,7 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
           CODE: ${{ steps.ver.outputs.code }}
         run: |
-          ./gradlew --no-daemon :proto:test :core:test :app:assembleRelease \
+          ./gradlew --no-daemon :proto:test :core:test :app:assembleRelease :assist:assembleRelease \
             -PmdmBaseUrl=https://server.invalid/ -PversionName="$VERSION" -PversionCode="$CODE"
 
       - name: Check signing checksum + write android-agent.json
@@ -95,9 +95,16 @@ jobs:
           [ "$CK" = "$WANT" ] || { echo "::error::APK signed with $CK, expected $WANT; nothing published"; exit 1; }
           SHA=$(sha256sum "$APK" | cut -d' ' -f1)
           SIZE=$(stat -c %s "$APK")
-          python3 - "$VERSION" "$CODE" "$SHA" "$CK" "$SIZE" "$REPO" "$TAG" "$APK" > android-agent.json <<'PY'
+          # the Remote Support companion app, signed with the same key
+          AAPK=itinv-assist-$VERSION.apk
+          cp agent-android/assist/build/outputs/apk/release/assist-release.apk "$AAPK"
+          ACK=$(release/apk-checksum.sh "$AAPK")
+          [ "$ACK" = "$WANT" ] || { echo "::error::Remote Support APK signed with $ACK, expected $WANT"; exit 1; }
+          ASHA=$(sha256sum "$AAPK" | cut -d' ' -f1)
+          echo "AAPK=$AAPK" >> "$GITHUB_ENV"
+          python3 - "$VERSION" "$CODE" "$SHA" "$CK" "$SIZE" "$REPO" "$TAG" "$APK" "$AAPK" "$ASHA" > android-agent.json <<'PY'
           import json, sys
-          v, code, sha, ck, size, repo, tag, apk = sys.argv[1:]
+          v, code, sha, ck, size, repo, tag, apk, aapk, asha = sys.argv[1:]
           print(json.dumps({
               "format": "itinv-android-agent-1",
               "package": "com.itinventory.agent",
@@ -105,6 +112,8 @@ jobs:
               "version": v, "versionCode": int(code), "sha256": sha, "size": int(size),
               "signatureChecksum": ck,
               "url": "https://github.com/%s/releases/download/%s/%s" % (repo, tag, apk),
+              "assist": {"package": "com.itinventory.assist", "versionCode": int(code), "version": v, "sha256": asha,
+                         "url": "https://github.com/%s/releases/download/%s/%s" % (repo, tag, aapk)},
           }, indent=2))
           PY
           cat android-agent.json
@@ -116,7 +125,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" "$APK" android-agent.json -R "$GITHUB_REPOSITORY" \
+          gh release create "$TAG" "$APK" "$AAPK" android-agent.json -R "$GITHUB_REPOSITORY" \
             --title "IT Inventory Agent ${TAG#agent-v}" \
             --notes "Signed Android agent for IT Inventory. Pin android-agent.json in the inventory (includes/android_agent.json)."
 
