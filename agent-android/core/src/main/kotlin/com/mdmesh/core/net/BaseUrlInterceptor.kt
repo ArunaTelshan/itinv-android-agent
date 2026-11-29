@@ -32,15 +32,19 @@ class BaseUrlInterceptor(
         val raw = baseUrl()
         val configured = raw.toHttpUrlOrNull() ?: throw InvalidServerAddressException(raw)
         val req = chain.request()
+        // A request built from the configured address (the wake socket: <base>/agent/ws/...) already carries its
+        // folder; Retrofit's requests (placeholder root) do not. Take the folder off, so each server's own is added once.
+        val main = configured.encodedPath.trimEnd('/')
+        val path = req.url.encodedPath.let { if (main.isNotEmpty() && it.startsWith("$main/")) it.removePrefix(main) else it }
         try {
-            return chain.proceed(rewrite(req, configured))
+            return chain.proceed(rewrite(req, configured, path))
         } catch (e: IOException) {
             var last: IOException = e
             for (alt in fallbacks()) {
                 val url = alt.toHttpUrlOrNull() ?: continue
                 if (url.scheme != "https" || url == configured) continue
                 try {
-                    return chain.proceed(rewrite(req, url))
+                    return chain.proceed(rewrite(req, url, path))
                 } catch (e2: IOException) {
                     last = e2
                 }
@@ -49,13 +53,13 @@ class BaseUrlInterceptor(
         }
     }
 
-    private fun rewrite(req: Request, server: HttpUrl): Request {
+    private fun rewrite(req: Request, server: HttpUrl, path: String): Request {
         val prefix = server.encodedPath.trimEnd('/')
         val newUrl = req.url.newBuilder()
             .scheme(server.scheme)
             .host(server.host)
             .port(server.port)
-            .encodedPath(prefix + req.url.encodedPath)
+            .encodedPath(prefix + path)
             .build()
         return req.newBuilder().url(newUrl).build()
     }

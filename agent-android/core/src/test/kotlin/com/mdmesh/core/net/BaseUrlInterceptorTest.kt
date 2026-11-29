@@ -34,6 +34,21 @@ class BaseUrlInterceptorTest {
     }
 
     @Test
+    fun `a request that already carries the folder (the wake socket) does not get it twice`() {
+        var seen = ""
+        val client = OkHttpClient.Builder()
+            .addInterceptor(BaseUrlInterceptor({ "https://acme.test/inventory" }))
+            .addInterceptor { chain ->
+                seen = chain.request().url.toString()
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body("{}".toResponseBody()).build()
+            }
+            .build()
+        client.newCall(Request.Builder().url("https://acme.test/inventory/agent/ws/abc").build()).execute().close()
+        assertEquals("https://acme.test/inventory/agent/ws/abc", seen)
+    }
+
+    @Test
     fun `a server under a folder gets the folder in front of the request path`() {
         assertEquals("https://acme.test/inventory/rest/public/agent/v1/enroll", sentTo("https://acme.test/inventory"))
         assertEquals("https://acme.test/inventory/rest/public/agent/v1/enroll", sentTo("https://acme.test/inventory/"))
