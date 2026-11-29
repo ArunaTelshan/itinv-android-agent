@@ -171,6 +171,7 @@ class RemoteCaptureService : Service() {
     // adaptation state (drain thread only)
     // direct connection (WebRTC, ItinvRtc.kt): made on the browser's first offer
     @Volatile private var rtc: RtcLink? = null
+    private var screenLock: android.os.PowerManager.WakeLock? = null
     @Volatile private var rtcWanted = false
     private var rtcActive = false
 
@@ -214,6 +215,7 @@ class RemoteCaptureService : Service() {
     private fun start(s: RemoteStart, code: Int, data: Intent) {
         running = true
         caps = s
+        keepScreenOn()
         val mpm = getSystemService(MediaProjectionManager::class.java)
         val mp = mpm.getMediaProjection(code, data) ?: error("no projection")
         projection = mp
@@ -315,6 +317,21 @@ class RemoteCaptureService : Service() {
             socket?.send("{\"t\":\"rtc-off\"}")
         }
         Log.i(RemoteSessions.TAG, if (rtcActive) "picture over the direct link" else "picture over the relay")
+    }
+
+    /**
+     * The screen stays on for the whole session (and comes on now): the technician sees and works on it while the
+     * person is away from the device. Released when the session ends; the device then sleeps as usual.
+     */
+    @Suppress("DEPRECATION")
+    private fun keepScreenOn() {
+        runCatching {
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            screenLock = pm.newWakeLock(
+                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or android.os.PowerManager.ON_AFTER_RELEASE,
+                "itinv:remote",
+            ).apply { setReferenceCounted(false); acquire(MAX_SESSION_MS + 60_000L) }
+        }.onFailure { Log.w(RemoteSessions.TAG, "keep screen on", it) }
     }
 
     /** The viewer is there: start measuring the link (before, pings would only pile up). */
@@ -539,6 +556,8 @@ class RemoteCaptureService : Service() {
         runCatching { c?.release() }
         runCatching { surface?.release() }
         surface = null
+        runCatching { screenLock?.takeIf { it.isHeld }?.release() }
+        screenLock = null
         runCatching { projection?.stop() }
         projection = null
         main.removeCallbacksAndMessages(null)
