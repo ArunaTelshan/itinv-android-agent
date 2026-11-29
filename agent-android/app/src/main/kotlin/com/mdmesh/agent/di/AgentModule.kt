@@ -1,5 +1,13 @@
 package com.mdmesh.agent.di
 
+import android.Manifest
+import android.os.Build
+import android.bluetooth.BluetoothManager
+import android.net.wifi.WifiManager
+import com.mdmesh.core.command.handlers.ItinvNameSetHandler
+import com.mdmesh.core.command.handlers.ItinvDnsSetHandler
+import com.mdmesh.core.command.handlers.ItinvWifiRemoveHandler
+import com.mdmesh.core.command.handlers.ItinvWifiSetHandler
 import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -453,6 +461,37 @@ object AgentModule {
             // No apply and no kiosk guard step (which sets Factory reset: Block in kiosk) between the lift and the wipe
             // call. The configuration's lock first, as every apply takes them.
         ) { wipe -> applier.exclusive { kiosk.exclusive(wipe) } }
+
+    // --- IT Inventory: Wi-Fi networks, Private DNS, device name ---
+
+    @Provides
+    @IntoSet
+    fun provideItinvWifiSetHandler(@ApplicationContext context: Context): CommandHandler =
+        ItinvWifiSetHandler { context.applicationContext.getSystemService(WifiManager::class.java) }
+
+    @Provides
+    @IntoSet
+    fun provideItinvWifiRemoveHandler(@ApplicationContext context: Context): CommandHandler =
+        ItinvWifiRemoveHandler { context.applicationContext.getSystemService(WifiManager::class.java) }
+
+    @Provides
+    @IntoSet
+    fun provideItinvDnsSetHandler(handle: DpmHandle): CommandHandler = ItinvDnsSetHandler(handle)
+
+    @Provides
+    @IntoSet
+    fun provideItinvNameSetHandler(@ApplicationContext context: Context, handle: DpmHandle): CommandHandler =
+        ItinvNameSetHandler(
+            bluetooth = { context.getSystemService(BluetoothManager::class.java)?.adapter },
+            grant = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    handle.dpm.setPermissionGrantState(
+                        handle.admin, context.packageName, Manifest.permission.BLUETOOTH_CONNECT,
+                        DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
+                    )
+                }
+            },
+        )
 
     @Provides
     @IntoSet

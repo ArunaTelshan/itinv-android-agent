@@ -56,5 +56,7 @@ object DeviceAction {
         "lock", "reboot", "lockscreenMessage", "alert", "ring", "ringStop",
         "passcodeReset", "wipe", "powerMode", "locationMode", "configApply", LOCATION_OFF_KEY,
         KIOSK_CLEAR_PIN_LOCKOUT_KEY,
+        // IT Inventory: Wi-Fi networks, Private DNS, device name (core/.../ItinvSettingsHandlers.kt)
+        "itinvWifi", "itinvDns", "itinvName",
     )
 }
