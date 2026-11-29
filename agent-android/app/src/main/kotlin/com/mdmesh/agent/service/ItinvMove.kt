@@ -13,7 +13,6 @@ import com.mdmesh.core.command.CommandResults
 import com.mdmesh.core.config.ServerConfigStore
 import com.mdmesh.core.config.ServerUrls
 import com.mdmesh.core.net.ReplySignatureInterceptor
-import com.mdmesh.core.net.ResponseEnvelope
 import com.mdmesh.core.store.AgentDataStores
 import com.mdmesh.core.sync.CheckInWorker
 import com.mdmesh.core.sync.HardwareIdSource
@@ -25,6 +24,10 @@ import com.mdmesh.proto.ProtocolJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -90,12 +93,12 @@ class ItinvServerMoveHandler(
             .build()
         client.newCall(call).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
-            val env = runCatching {
-                ProtocolJson.json.decodeFromString(ResponseEnvelope.serializer(AgentEnrollResponse.serializer()), text)
-            }.getOrElse { error("not an IT Inventory server (HTTP ${resp.code})") }
-            val data = env.data
-            if (!env.isOk || data == null) error(env.message ?: "refused")
-            return data
+            val root = runCatching { ProtocolJson.json.parseToJsonElement(text).jsonObject }
+                .getOrElse { error("not an IT Inventory server (HTTP ${resp.code})") }
+            val status = root["status"]?.jsonPrimitive?.contentOrNull
+            val data = root["data"]?.takeIf { it is JsonObject }
+            if (status != "OK" || data == null) error(root["message"]?.jsonPrimitive?.contentOrNull ?: "refused")
+            return ProtocolJson.json.decodeFromJsonElement(AgentEnrollResponse.serializer(), data)
         }
     }
 
