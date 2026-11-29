@@ -30,3 +30,7 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn retrofit2.**
+
+# IT Inventory: WebRTC is called from native code (JNI)
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**

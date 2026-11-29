@@ -74,6 +74,8 @@ data class RemoteStart(
     val maxSize: Int = 1280,
     val fps: Int = 15,
     val bitrate: Int = 1_500_000,
+    /** ICE servers (JSON) when a direct connection (WebRTC) may be tried; null = through the relay only. */
+    val ice: String? = null,
 )
 
 object RemoteSessions {
@@ -167,6 +169,11 @@ class RemoteCaptureService : Service() {
     private var baseAt = 0L
 
     // adaptation state (drain thread only)
+    // direct connection (WebRTC, ItinvRtc.kt): made on the browser's first offer
+    @Volatile private var rtc: RtcLink? = null
+    @Volatile private var rtcWanted = false
+    private var rtcActive = false
+
     @Volatile private var keyWanted = false
     private var lastKeyAsk = 0L
     private var needKey = false
@@ -237,12 +244,13 @@ class RemoteCaptureService : Service() {
                     val j = runCatching { JSONObject(text) }.getOrNull() ?: return
                     when (j.optString("t")) {
                         "dpong" -> onPong(j.optLong("c", -1))
+                        "rtc-offer", "rtc-ice" -> { seen(); rtcLink()?.handle(j) }
                         "live" -> seen()
                         // a key frame (the viewer joined, or it lost its place): the screen info goes with it
                         "key" -> { seen(); webSocket.send(infoJson()); keyWanted = true }
                         "stop" -> main.post { stopAll("stopped by IT") }
                         // the technician's input: performed by IT Inventory Remote Support (accessibility service)
-                        "tap", "long", "swipe", "in", "text", "enter" -> { seen(); sendInput(text) }
+                        in INPUT_TYPES -> { seen(); sendInput(text) }
                     }
                 }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { main.post { stopAll("closed") } }
@@ -262,7 +270,47 @@ class RemoteCaptureService : Service() {
     }
 
     private fun infoJson(): String =
-        JSONObject().put("t", "info").put("w", w).put("h", h).put("control", assistReady()).toString()
+        JSONObject().put("t", "info").put("w", w).put("h", h).put("control", assistReady()).put("rtc", caps.ice != null).toString()
+
+    /** The direct link, made on first use (only when the server allows it). */
+    @Synchronized
+    private fun rtcLink(): RtcLink? {
+        rtc?.let { return it }
+        val ice = caps.ice ?: return null
+        if (!running) return null
+        val (rw, rh) = sizeFor(LEVELS[0])
+        return runCatching {
+            RtcLink(
+                this, ice, rw, rh, levelFps(LEVELS[0]), capBitrate(LEVELS[0]),
+                signal = { m -> socket?.send(m) },
+                input = { m -> onDirectInput(m) },
+                onUp = { up -> rtcWanted = up },
+            )
+        }.onFailure { Log.w(RemoteSessions.TAG, "direct link not available", it) }.getOrNull().also { rtc = it }
+    }
+
+    private fun onDirectInput(text: String) {
+        val t = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
+        if (t in INPUT_TYPES) sendInput(text)
+    }
+
+    /** Point the screen mirror at the direct link or back at the relay encoder (drain thread). */
+    private fun switchRtc(on: Boolean, now: Long) {
+        val link = rtc
+        if (on && link != null) {
+            val (rw, rh) = sizeFor(LEVELS[0])
+            runCatching { display?.resize(rw, rh, dpi); display?.surface = link.surface }
+            rtcActive = true
+            socket?.send("{\"t\":\"rtc-on\",\"w\":$rw,\"h\":$rh}")
+        } else {
+            runCatching { display?.resize(w, h, dpi); display?.surface = surface }
+            rtcActive = false
+            needKey = true; keyAsked = true; requestKey(now, force = true)
+            holdUntil = now + 2000
+            socket?.send("{\"t\":\"rtc-off\"}")
+        }
+        Log.i(RemoteSessions.TAG, if (rtcActive) "picture over the direct link" else "picture over the relay")
+    }
 
     /** The viewer is there: start measuring the link (before, pings would only pile up). */
     private fun seen() {
@@ -334,7 +382,7 @@ class RemoteCaptureService : Service() {
             Log.w(RemoteSessions.TAG, "quality change failed", it); return
         }
         val old = codec; val oldSurf = surface
-        runCatching { display?.resize(ww, hh, dpi); display?.surface = surf }
+        if (!rtcActive) runCatching { display?.resize(ww, hh, dpi); display?.surface = surf }
         codec = enc; surface = surf; csd = null
         runCatching { old?.stop() }; runCatching { old?.release() }; runCatching { oldSurf?.release() }
         level = i; bitrate = br; w = ww; h = hh
@@ -363,6 +411,7 @@ class RemoteCaptureService : Service() {
         val b = base()
         val used = sentBytes * 8 * 1000 / TICK_MS
         sentBytes = 0
+        if (rtcActive) return                                             // WebRTC adapts by itself
         if (needKey && !keyAsked && q < RESUME_QUEUE) { keyAsked = true; requestKey(now, force = true) }
 
         if (now >= nextStat && viewer) {
@@ -424,6 +473,7 @@ class RemoteCaptureService : Service() {
             val now = SystemClock.elapsedRealtime()
             if (now >= nextTick) { nextTick = now + TICK_MS; runCatching { control(now) }.onFailure { Log.w(RemoteSessions.TAG, "control", it) } }
             if (keyWanted) { keyWanted = false; requestKey(now) }
+            if (rtcWanted != rtcActive) switchRtc(rtcWanted, now)
             val enc = codec ?: break
             val idx = runCatching { enc.dequeueOutputBuffer(info, 20_000) }.getOrDefault(-1)
             if (idx < 0) continue
@@ -432,7 +482,7 @@ class RemoteCaptureService : Service() {
             val bytes = ByteArray(info.size)
             buf.position(info.offset); buf.limit(info.offset + info.size); buf.get(bytes)
             runCatching { enc.releaseOutputBuffer(idx, false) }
-            if (enc !== codec) continue                                   // the old encoder's last frames
+            if (enc !== codec || rtcActive) continue                      // the old encoder's last frames; the direct link has the picture
             val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
             val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
             if (config) { csd = bytes; continue }                         // sent in front of each key frame
@@ -468,6 +518,7 @@ class RemoteCaptureService : Service() {
         runCatching { display?.release() }
         display = null
         worker?.quitSafely(); worker = null
+        rtc?.close(); rtc = null
         val c = codec; codec = null
         runCatching { c?.stop() }
         runCatching { c?.release() }
@@ -526,6 +577,7 @@ class RemoteCaptureService : Service() {
         private const val CHANNEL = "itinv_remote"
         private const val NOTE_ID = 7311
         private const val MAX_SESSION_MS = 30 * 60 * 1000L
+        private val INPUT_TYPES = setOf("tap", "long", "swipe", "in", "text", "enter")
 
         // quality steps, best first: sharp text when the link allows, still usable on a poor one
         private val LEVELS = listOf(

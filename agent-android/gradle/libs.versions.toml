@@ -26,6 +26,7 @@ hiltWork = "1.2.0"
 retrofit = "3.0.0"
 retrofitSerialization = "1.0.0"
 okhttp = "4.12.0"
+webrtc = "150.7871.04"
 kotlinxSerialization = "1.7.1"
 kotlinxCoroutines = "1.8.1"
 
@@ -72,6 +73,8 @@ hilt-work-compiler = { group = "androidx.hilt", name = "hilt-compiler", version.
 retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version.ref = "retrofit" }
 retrofit-serialization = { group = "com.jakewharton.retrofit", name = "retrofit2-kotlinx-serialization-converter", version.ref = "retrofitSerialization" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+# IT Inventory: remote assistance over a direct connection (Google libwebrtc, community Maven build, BSD-3-Clause)
+webrtc = { group = "io.github.webrtc-sdk", name = "android", version.ref = "webrtc" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
 okhttp-tls = { group = "com.squareup.okhttp3", name = "okhttp-tls", version.ref = "okhttp" }
 okhttp-logging = { group = "com.squareup.okhttp3", name = "logging-interceptor", version.ref = "okhttp" }

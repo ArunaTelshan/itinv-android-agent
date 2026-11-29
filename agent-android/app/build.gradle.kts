@@ -28,6 +28,9 @@ android {
         // The agent is English-only (app/src/main/res/values). Drop the libraries' translations (AppCompat's
         // action-bar and search strings, which no agent screen shows): about -105 KB in the release APK.
         resourceConfigurations += "en"
+
+        // IT Inventory: WebRTC's native code for ARM only (phones, tablets and Android boxes); x86 would add ~10 MB
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -115,6 +118,8 @@ licensee {
         .forEach { allow(it) }
     // The list is shared with the server and the console: most of it is for them.
     unusedAction(app.cash.licensee.UnusedAction.IGNORE)
+    // io.github.webrtc-sdk:android names BSD-3-Clause by this URL only
+    allowUrl("https://opensource.org/license/bsd-3-clause/")
     bundleAndroidAsset.set(true)
     androidAssetReportPath.set("licenses/third-party.json")
 }
@@ -151,6 +156,7 @@ dependencies {
     implementation(project(":proto"))
     implementation(project(":core"))
     implementation(libs.okhttp)   // IT Inventory: remote assistance streams over a WebSocket
+    implementation(libs.webrtc)   // IT Inventory: remote assistance over a direct connection (WebRTC)
     implementation(project(":policy"))
     implementation(project(":oem"))
     implementation(project(":kiosk"))
