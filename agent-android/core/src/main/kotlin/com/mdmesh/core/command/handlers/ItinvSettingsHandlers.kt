@@ -154,12 +154,28 @@ class ItinvNameSetHandler(
         if (name.isEmpty() || name.length > MAX_NAME) return CommandResults.failed(command, "a name of 1-$MAX_NAME characters is needed")
         runCatching { grant() }
         val bt = bluetooth() ?: return CommandResults.unsupported(command)
-        if (!bt.setName(name)) return CommandResults.failed(command, "Android refused the name (is Bluetooth on?)")
+        // The name can only be set while Bluetooth is on: switch it on for a moment (a device owner may), then back off.
+        val wasOff = !bt.isEnabled
+        if (wasOff) {
+            @Suppress("DEPRECATION") bt.enable()
+            var waited = 0
+            while (!bt.isEnabled && waited < BT_WAIT_MS) { kotlinx.coroutines.delay(BT_STEP_MS); waited += BT_STEP_MS.toInt() }
+            if (!bt.isEnabled) return CommandResults.failed(command, "Bluetooth could not be switched on to set the name")
+        }
+        val ok = bt.setName(name)
+        if (ok && wasOff) {
+            var waited = 0
+            while (bt.name != name && waited < BT_WAIT_MS) { kotlinx.coroutines.delay(BT_STEP_MS); waited += BT_STEP_MS.toInt() }
+        }
+        if (wasOff) @Suppress("DEPRECATION") bt.disable()
+        if (!ok) return CommandResults.failed(command, "Android refused the name")
         CommandResults.done(command, "Bluetooth name set to $name")
     }.getOrElse { CommandResults.failed(command, it.message ?: "name not set") }
 
     companion object {
         const val TYPE = "itinv.name.set"
         private const val MAX_NAME = 60
+        private const val BT_WAIT_MS = 6000
+        private const val BT_STEP_MS = 250L
     }
 }
