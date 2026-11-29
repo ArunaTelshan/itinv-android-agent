@@ -150,6 +150,7 @@ dependencies {
 
     implementation(project(":proto"))
     implementation(project(":core"))
+    implementation(libs.okhttp)   // IT Inventory: remote assistance streams over a WebSocket
     implementation(project(":policy"))
     implementation(project(":oem"))
     implementation(project(":kiosk"))

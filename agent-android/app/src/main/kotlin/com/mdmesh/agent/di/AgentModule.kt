@@ -480,6 +480,16 @@ object AgentModule {
 
     @Provides
     @IntoSet
+    fun provideItinvRemoteStartHandler(@ApplicationContext context: Context): CommandHandler =
+        com.mdmesh.agent.remote.ItinvRemoteStartHandler(context.applicationContext)
+
+    @Provides
+    @IntoSet
+    fun provideItinvRemoteStopHandler(@ApplicationContext context: Context): CommandHandler =
+        com.mdmesh.agent.remote.ItinvRemoteStopHandler(context.applicationContext)
+
+    @Provides
+    @IntoSet
     fun provideItinvAutoStartHandler(@ApplicationContext context: Context): CommandHandler =
         com.mdmesh.agent.service.ItinvAutoStartHandler(context.applicationContext)
 

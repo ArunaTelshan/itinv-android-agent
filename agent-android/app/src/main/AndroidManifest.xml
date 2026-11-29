@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- IT Inventory: remote assistance (screen sharing to IT) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Keep the wake channel reachable while parked (request battery-optimization exemption). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -170,6 +172,19 @@
                 <action android:name="com.itinventory.agent.ENROLL" />
             </intent-filter>
         </receiver>
+
+        <!-- IT Inventory: remote assistance. The prompt activity asks Android for screen capture and closes; the
+             service streams the screen to the inventory's relay while showing a notification with Stop. -->
+        <activity
+            android:name=".remote.RemoteConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".remote.RemoteCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <!-- Foreground service that owns the check-in lifecycle. Typed specialUse on API 34+
              (dataSync kept for older platforms): Android 15 bans dataSync FGS starts from
