@@ -480,6 +480,11 @@ object AgentModule {
 
     @Provides
     @IntoSet
+    fun provideItinvAutoStartHandler(@ApplicationContext context: Context): CommandHandler =
+        com.mdmesh.agent.service.ItinvAutoStartHandler(context.applicationContext)
+
+    @Provides
+    @IntoSet
     fun provideItinvNameSetHandler(@ApplicationContext context: Context, handle: DpmHandle): CommandHandler =
         ItinvNameSetHandler(
             bluetooth = { context.getSystemService(BluetoothManager::class.java)?.adapter },
