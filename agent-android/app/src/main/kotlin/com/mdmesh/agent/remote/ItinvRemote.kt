@@ -225,7 +225,8 @@ class RemoteCaptureService : Service() {
         while (running) {
             val idx = runCatching { enc.dequeueOutputBuffer(info, 20_000) }.getOrDefault(-1)
             if (idx < 0) continue
-            val buf: ByteBuffer = enc.getOutputBuffer(idx) ?: run { enc.releaseOutputBuffer(idx, false); continue }
+            val buf: ByteBuffer? = enc.getOutputBuffer(idx)
+            if (buf == null) { enc.releaseOutputBuffer(idx, false); continue }
             val bytes = ByteArray(info.size)
             buf.position(info.offset); buf.limit(info.offset + info.size); buf.get(bytes)
             enc.releaseOutputBuffer(idx, false)
