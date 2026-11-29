@@ -34,3 +34,5 @@
 # IT Inventory: WebRTC is called from native code (JNI)
 -keep class org.webrtc.** { *; }
 -dontwarn org.webrtc.**
+-keep class org.jni_zero.** { *; }
+-dontwarn org.jni_zero.**
