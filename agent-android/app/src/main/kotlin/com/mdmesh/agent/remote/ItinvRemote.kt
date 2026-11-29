@@ -22,8 +22,10 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.Surface
 import android.view.WindowManager
 import com.mdmesh.agent.R
 import com.mdmesh.core.command.CommandHandler
@@ -40,8 +42,11 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
+import java.net.InetAddress
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 
 /*
  * IT Inventory addition: remote assistance, screen view (step 1).
@@ -51,9 +56,14 @@ import java.util.concurrent.TimeUnit
  * screen as H.264 and streams it over a WebSocket to the inventory's relay (url, Bearer token), which passes it to the
  * technician's browser. The person always sees a notification with Stop. itinv.remote.stop ends it.
  *
- * Frames to the viewer (binary): 1 byte type (0 = codec config, 1 = key frame, 2 = frame) + 8 bytes presentation time
- * (µs, big-endian) + H.264 Annex-B data. Text: {"t":"info","w":..,"h":..}. From the viewer (text): {"t":"key"} asks
- * for a key frame, {"t":"stop"} ends the session.
+ * Frames to the viewer (binary): 1 byte type (1 = key frame with the codec setup in front, 2 = frame) + 8 bytes
+ * presentation time (µs, big-endian) + H.264 Annex-B data. Text to the viewer: {"t":"info","w","h","control"} (again
+ * whenever the picture size changes), {"t":"dping","c"} (echo it as {"t":"dpong","c"}), {"t":"stat",...} every 2 s.
+ * From the viewer (text): {"t":"key"} asks for a key frame, {"t":"stop"} ends the session, input (see sendInput).
+ *
+ * Latency first: the phone measures how long its frames wait (send queue + ping echo) and adapts the bitrate, and
+ * between quality steps the picture size and frame rate; frames that would arrive late are skipped, never queued.
+ * maxSize / fps / bitrate from the server are upper limits.
  */
 
 @Serializable
@@ -62,8 +72,8 @@ data class RemoteStart(
     val url: String = "",
     val token: String = "",
     val maxSize: Int = 1280,
-    val fps: Int = 12,
-    val bitrate: Int = 1_000_000,
+    val fps: Int = 15,
+    val bitrate: Int = 1_500_000,
 )
 
 object RemoteSessions {
@@ -128,12 +138,48 @@ class RemoteConsentActivity : Activity() {
 class RemoteCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
-    private var codec: MediaCodec? = null
-    private var socket: WebSocket? = null
+    @Volatile private var codec: MediaCodec? = null
+    private var surface: Surface? = null
+    @Volatile private var socket: WebSocket? = null
     private var worker: HandlerThread? = null
     @Volatile private var running = false
     private var csd: ByteArray? = null
     private val main = Handler(Looper.getMainLooper())
+
+    // screen + current quality step (see LEVELS)
+    private var screenW = 0
+    private var screenH = 0
+    private var dpi = 0
+    private var caps = RemoteStart()
+    @Volatile private var w = 0
+    @Volatile private var h = 0
+    @Volatile private var level = START_LEVEL
+    private var bitrate = START_BITRATE
+
+    // link measurement: the phone sends {"t":"dping","c":ms} every half second, the viewer echoes {"t":"dpong","c":ms}.
+    // The echo waits behind any video still queued, so its round trip is the delay the technician sees.
+    private val lock = Any()
+    private val pings = ArrayDeque<Long>()
+    @Volatile private var viewer = false
+    private var rtt = -1L
+    private var baseCur = Long.MAX_VALUE
+    private var basePrev = Long.MAX_VALUE
+    private var baseAt = 0L
+
+    // adaptation state (drain thread only)
+    @Volatile private var keyWanted = false
+    private var lastKeyAsk = 0L
+    private var needKey = false
+    private var keyAsked = false
+    private var sentBytes = 0L
+    private var dropped = 0
+    private var lastDown = 0L
+    private var lastUp = 0L
+    private var atFloor = 0
+    private var goodSince = 0L
+    private var holdUntil = 0L
+    private var nextTick = 0L
+    private var nextStat = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -155,6 +201,7 @@ class RemoteCaptureService : Service() {
 
     private fun start(s: RemoteStart, code: Int, data: Intent) {
         running = true
+        caps = s
         val mpm = getSystemService(MediaProjectionManager::class.java)
         val mp = mpm.getMediaProjection(code, data) ?: error("no projection")
         projection = mp
@@ -162,45 +209,40 @@ class RemoteCaptureService : Service() {
             override fun onStop() { stopAll("capture ended") }
         }, main)
 
-        // size: the screen scaled down so its longer side is at most maxSize, even numbers (16-aligned for encoders)
         val wm = getSystemService(WindowManager::class.java)
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(dm)
-        val scale = minOf(1.0, s.maxSize.toDouble() / maxOf(dm.widthPixels, dm.heightPixels))
-        val w = ((dm.widthPixels * scale).toInt() / 16) * 16
-        val h = ((dm.heightPixels * scale).toInt() / 16) * 16
+        screenW = dm.widthPixels; screenH = dm.heightPixels; dpi = dm.densityDpi
 
-        val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, s.bitrate.coerceIn(200_000, 4_000_000))
-            setInteger(MediaFormat.KEY_FRAME_RATE, s.fps.coerceIn(2, 30))
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 250_000L)
-            setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-            setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
-        }
-        val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val surface = enc.createInputSurface()
-        enc.start()
-        codec = enc
+        level = START_LEVEL
+        bitrate = START_BITRATE.coerceIn(LEVELS[level].min, capBitrate(LEVELS[level]))
+        val (ww, hh) = sizeFor(LEVELS[level])
+        val (enc, surf) = makeEncoder(ww, hh, levelFps(LEVELS[level]), bitrate)
+        codec = enc; surface = surf; w = ww; h = hh
 
-        val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+        // a small socket send buffer: video waits in our queue (where we can see it and skip frames), not in the network stack
+        val client = OkHttpClient.Builder()
+            .socketFactory(SmallBufferSocketFactory())
+            .pingInterval(20, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
         socket = client.newWebSocket(
             Request.Builder().url(s.url).header("Authorization", "Bearer " + s.token).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    webSocket.send(JSONObject().put("t", "info").put("w", w).put("h", h).put("control", assistReady()).toString())
-                    keyFrame()
+                    webSocket.send(infoJson())
+                    keyWanted = true
                 }
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    val t = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
-                    when (t) {
-                        // a viewer that joins after the device asks for a key frame: it gets the screen info again too
-                        "key" -> { webSocket.send(JSONObject().put("t", "info").put("w", w).put("h", h).put("control", assistReady()).toString()); keyFrame() }
+                    val j = runCatching { JSONObject(text) }.getOrNull() ?: return
+                    when (j.optString("t")) {
+                        "dpong" -> onPong(j.optLong("c", -1))
+                        "live" -> seen()
+                        // a key frame (the viewer joined, or it lost its place): the screen info goes with it
+                        "key" -> { seen(); webSocket.send(infoJson()); keyWanted = true }
                         "stop" -> main.post { stopAll("stopped by IT") }
                         // the technician's input: performed by IT Inventory Remote Support (accessibility service)
-                        "tap", "long", "swipe", "in", "text", "enter" -> sendInput(text)
+                        "tap", "long", "swipe", "in", "text", "enter" -> { seen(); sendInput(text) }
                     }
                 }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { main.post { stopAll("closed") } }
@@ -211,12 +253,149 @@ class RemoteCaptureService : Service() {
             },
         )
 
-        display = mp.createVirtualDisplay("itinv-remote", w, h, dm.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null)
+        display = mp.createVirtualDisplay("itinv-remote", ww, hh, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surf, null, null)
 
         val t = HandlerThread("itinv-remote-enc").also { it.start() }
         worker = t
-        Handler(t.looper).post { drain(enc) }
+        Handler(t.looper).post { drain() }
         main.postDelayed({ stopAll("time limit") }, MAX_SESSION_MS)
+    }
+
+    private fun infoJson(): String =
+        JSONObject().put("t", "info").put("w", w).put("h", h).put("control", assistReady()).toString()
+
+    /** The viewer is there: start measuring the link (before, pings would only pile up). */
+    private fun seen() {
+        if (viewer) return
+        synchronized(lock) { pings.clear() }
+        viewer = true
+    }
+
+    private fun onPong(c: Long) {
+        if (c <= 0) return
+        val now = SystemClock.elapsedRealtime()
+        synchronized(lock) {
+            while (pings.isNotEmpty() && pings.first() <= c) pings.removeFirst()
+            val r = now - c
+            if (r < 0) return
+            rtt = r
+            // the link's own delay: the lowest round trip of the last 10-20 s
+            if (now - baseAt > BASE_WINDOW_MS) { basePrev = baseCur; baseCur = Long.MAX_VALUE; baseAt = now }
+            if (r < baseCur) baseCur = r
+        }
+    }
+
+    /** Current delay estimate (ms): the last round trip, or longer when the oldest ping is still unanswered. -1 = unknown. */
+    private fun delay(now: Long): Long = synchronized(lock) {
+        val waiting = pings.firstOrNull()?.let { now - it } ?: 0L
+        if (rtt < 0) (if (waiting > 1000) waiting else -1L) else maxOf(rtt, waiting)
+    }
+
+    private fun base(): Long = synchronized(lock) { minOf(baseCur, basePrev).let { if (it == Long.MAX_VALUE) -1L else it } }
+
+    private fun capBitrate(lv: Level) = minOf(lv.max, caps.bitrate.coerceIn(100_000, 4_000_000)).coerceAtLeast(lv.min)
+    private fun levelFps(lv: Level) = minOf(lv.fps, caps.fps.coerceIn(2, 30))
+
+    private fun sizeFor(lv: Level): Pair<Int, Int> {
+        val long = minOf(lv.long, caps.maxSize.coerceIn(320, 1920))
+        val scale = minOf(1.0, long.toDouble() / maxOf(screenW, screenH))
+        // even, 16-aligned sizes suit every encoder
+        return maxOf(16, ((screenW * scale).toInt() / 16) * 16) to maxOf(16, ((screenH * scale).toInt() / 16) * 16)
+    }
+
+    private fun makeEncoder(ww: Int, hh: Int, fps: Int, br: Int): Pair<MediaCodec, Surface> {
+        val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, ww, hh).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, br)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            // full pictures are big: only now and then, and whenever the viewer asks
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10)
+            // a still screen: one refresh a second (sharpens it), nothing in between
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L)
+            // the screen draws up to 60-120 times a second while scrolling: hand the encoder only what we can send
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
+            setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+            setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+        }
+        val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val surf = enc.createInputSurface()
+        enc.start()
+        return enc to surf
+    }
+
+    /** Move to another quality step: a new encoder at the new size; the screen mirror switches over to it. */
+    private fun applyLevel(i: Int, now: Long) {
+        val lv = LEVELS[i]
+        val (ww, hh) = sizeFor(lv)
+        val br = bitrate.coerceIn(lv.min, capBitrate(lv))
+        val (enc, surf) = runCatching { makeEncoder(ww, hh, levelFps(lv), br) }.getOrElse {
+            Log.w(RemoteSessions.TAG, "quality change failed", it); return
+        }
+        val old = codec; val oldSurf = surface
+        runCatching { display?.resize(ww, hh, dpi); display?.surface = surf }
+        codec = enc; surface = surf; csd = null
+        runCatching { old?.stop() }; runCatching { old?.release() }; runCatching { oldSurf?.release() }
+        level = i; bitrate = br; w = ww; h = hh
+        needKey = false; keyAsked = false; atFloor = 0
+        holdUntil = now + 2000; goodSince = now; lastDown = now; lastUp = now
+        socket?.send(infoJson())
+        Log.i(RemoteSessions.TAG, "quality step $i: ${ww}x$hh ${levelFps(lv)} fps ${br / 1000} kbit/s")
+    }
+
+    private fun setBitrate(br: Int) {
+        if (br == bitrate) return
+        bitrate = br
+        runCatching { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, br) }) }
+    }
+
+    /**
+     * Every half second: measure, then adapt. Like the established tools: back off fast when frames start to wait
+     * (bitrate x0.75; at the step's floor, a smaller picture at fewer frames), creep back slowly when the link is clear
+     * and the screen is actually using what it has (x1.1 a second; at the step's top, the next step up).
+     */
+    private fun control(now: Long) {
+        val ws = socket ?: return
+        if (viewer) { synchronized(lock) { pings.addLast(now); while (pings.size > 40) pings.removeFirst() }; ws.send("{\"t\":\"dping\",\"c\":$now}") }
+        val q = ws.queueSize()
+        val d = delay(now)
+        val b = base()
+        val used = sentBytes * 8 * 1000 / TICK_MS
+        sentBytes = 0
+        if (needKey && !keyAsked && q < RESUME_QUEUE) { keyAsked = true; requestKey(now, force = true) }
+
+        if (now >= nextStat && viewer) {
+            nextStat = now + 2000
+            ws.send(JSONObject().put("t", "stat").put("d", d).put("kbps", bitrate / 1000).put("lv", level).put("lvs", LEVELS.size)
+                .put("fps", levelFps(LEVELS[level])).put("w", w).put("h", h).put("drop", dropped).toString())
+        }
+        if (now < holdUntil) return
+
+        val extra = if (d >= 0 && b >= 0) d - b else 0L
+        val congested = q > SOFT_QUEUE || extra > maxOf(150L, b / 2)
+        val clear = q < CLEAR_QUEUE && extra < 60
+        val lv = LEVELS[level]
+        if (congested) {
+            goodSince = now
+            if (now - lastDown < 600) return
+            lastDown = now
+            if (bitrate <= lv.min) {
+                if (++atFloor >= 2 && level < LEVELS.size - 1) applyLevel(level + 1, now)
+            } else {
+                setBitrate(maxOf(lv.min, (bitrate * 0.75).toInt()))
+            }
+            return
+        }
+        atFloor = 0
+        if (!clear) { goodSince = now; return }
+        // only raise when the screen is moving enough to use it (a still screen tells nothing about the link)
+        val busy = used > bitrate / 2
+        if (!busy || now - lastDown < 3000 || now - lastUp < 1000) return
+        lastUp = now
+        val top = capBitrate(lv)
+        if (bitrate < top) setBitrate(minOf(top, (bitrate * 1.1).toInt()))
+        else if (level > 0 && now - goodSince > 6000) applyLevel(level - 1, now)
     }
 
     /** IT Inventory Remote Support is installed and switched on (Settings -> Accessibility). */
@@ -230,31 +409,46 @@ class RemoteCaptureService : Service() {
         val payload = if (json.contains("\"t\":\"in\"")) json.replace("\"t\":\"in\"", "\"t\":\"key\"") else json
         // foreground: delivered at once (a background broadcast waits about half a second)
         sendBroadcast(Intent(ASSIST_ACTION).setPackage(ASSIST_PKG).putExtra("json", payload).addFlags(Intent.FLAG_RECEIVER_FOREGROUND), ASSIST_PERMISSION)
-        Log.i(RemoteSessions.TAG, "input -> Remote Support: ${payload.take(60)}")
     }
 
-    private fun keyFrame() {
+    /** At most one key frame a second (each is many times bigger than a normal frame). */
+    private fun requestKey(now: Long, force: Boolean = false) {
+        if (!force && now - lastKeyAsk < 1000) return
+        lastKeyAsk = now
         runCatching { codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
     }
 
-    private fun drain(enc: MediaCodec) {
+    private fun drain() {
         val info = MediaCodec.BufferInfo()
         while (running) {
+            val now = SystemClock.elapsedRealtime()
+            if (now >= nextTick) { nextTick = now + TICK_MS; runCatching { control(now) }.onFailure { Log.w(RemoteSessions.TAG, "control", it) } }
+            if (keyWanted) { keyWanted = false; requestKey(now) }
+            val enc = codec ?: break
             val idx = runCatching { enc.dequeueOutputBuffer(info, 20_000) }.getOrDefault(-1)
             if (idx < 0) continue
-            val buf: ByteBuffer? = enc.getOutputBuffer(idx)
-            if (buf == null) { enc.releaseOutputBuffer(idx, false); continue }
+            val buf: ByteBuffer? = runCatching { enc.getOutputBuffer(idx) }.getOrNull()
+            if (buf == null) { runCatching { enc.releaseOutputBuffer(idx, false) }; continue }
             val bytes = ByteArray(info.size)
             buf.position(info.offset); buf.limit(info.offset + info.size); buf.get(bytes)
-            enc.releaseOutputBuffer(idx, false)
+            runCatching { enc.releaseOutputBuffer(idx, false) }
+            if (enc !== codec) continue                                   // the old encoder's last frames
             val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
             val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-            if (config) { csd = bytes; send(0, info.presentationTimeUs, bytes); continue }
+            if (config) { csd = bytes; continue }                         // sent in front of each key frame
             val ws = socket ?: continue
-            // a slow link: skip frames until a key frame (never let the queue grow)
-            if (ws.queueSize() > MAX_QUEUE && !key) continue
+            val q = ws.queueSize()
+            if (key) { needKey = false; keyAsked = false }
+            else if (needKey || q > HARD_QUEUE) {
+                // the link is behind: skip frames (they would only arrive late) until a fresh key frame fits
+                if (!needKey) { needKey = true; keyAsked = false }
+                dropped++
+                if (!keyAsked && q < RESUME_QUEUE) { keyAsked = true; requestKey(now, force = true) }
+                continue
+            }
             val payload = if (key && csd != null) csd!! + bytes else bytes
             send(if (key) 1 else 2, info.presentationTimeUs, payload)
+            sentBytes += payload.size
         }
     }
 
@@ -273,12 +467,14 @@ class RemoteCaptureService : Service() {
         socket = null
         runCatching { display?.release() }
         display = null
-        runCatching { codec?.stop() }
-        runCatching { codec?.release() }
-        codec = null
+        worker?.quitSafely(); worker = null
+        val c = codec; codec = null
+        runCatching { c?.stop() }
+        runCatching { c?.release() }
+        runCatching { surface?.release() }
+        surface = null
         runCatching { projection?.stop() }
         projection = null
-        worker?.quitSafely(); worker = null
         main.removeCallbacksAndMessages(null)
         @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
@@ -305,6 +501,21 @@ class RemoteCaptureService : Service() {
             .build()
     }
 
+    /** A quality step: longest picture side, frames a second, bitrate range. */
+    private data class Level(val long: Int, val fps: Int, val min: Int, val max: Int)
+
+    /** Sockets with a small send buffer (64 KB) and no Nagle delay. */
+    private class SmallBufferSocketFactory(private val d: SocketFactory = SocketFactory.getDefault()) : SocketFactory() {
+        private fun Socket.tune(): Socket = apply { runCatching { sendBufferSize = SNDBUF; tcpNoDelay = true } }
+        override fun createSocket(): Socket = d.createSocket().tune()
+        override fun createSocket(host: String?, port: Int): Socket = d.createSocket(host, port).tune()
+        override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+            d.createSocket(host, port, localHost, localPort).tune()
+        override fun createSocket(host: InetAddress?, port: Int): Socket = d.createSocket(host, port).tune()
+        override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
+            d.createSocket(address, port, localAddress, localPort).tune()
+    }
+
     companion object {
         const val ACTION_STOP = "com.itinventory.agent.remote.STOP"
         private const val ASSIST_PKG = "com.itinventory.assist"
@@ -314,7 +525,24 @@ class RemoteCaptureService : Service() {
         const val EXTRA_DATA = "data"
         private const val CHANNEL = "itinv_remote"
         private const val NOTE_ID = 7311
-        private const val MAX_QUEUE = 1_500_000L
         private const val MAX_SESSION_MS = 30 * 60 * 1000L
+
+        // quality steps, best first: sharp text when the link allows, still usable on a poor one
+        private val LEVELS = listOf(
+            Level(1280, 15, 300_000, 1_500_000),
+            Level(960, 10, 150_000, 700_000),
+            Level(720, 6, 80_000, 350_000),
+            Level(540, 3, 40_000, 160_000),
+        )
+        private const val START_LEVEL = 1
+        private const val START_BITRATE = 400_000
+
+        private const val TICK_MS = 500L
+        private const val BASE_WINDOW_MS = 10_000L
+        private const val SNDBUF = 64 * 1024
+        private const val CLEAR_QUEUE = 4L * 1024        // nothing waiting: room to grow
+        private const val SOFT_QUEUE = 32L * 1024        // frames start to wait: lower the bitrate
+        private const val HARD_QUEUE = 128L * 1024       // too far behind: skip frames until a key frame
+        private const val RESUME_QUEUE = 16L * 1024      // caught up: ask for that key frame
     }
 }
