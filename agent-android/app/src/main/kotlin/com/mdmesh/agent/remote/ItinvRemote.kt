@@ -196,7 +196,8 @@ class RemoteCaptureService : Service() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     val t = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
                     when (t) {
-                        "key" -> keyFrame()
+                        // a viewer that joins after the device asks for a key frame: it gets the screen info again too
+                        "key" -> { webSocket.send(JSONObject().put("t", "info").put("w", w).put("h", h).put("control", assistReady()).toString()); keyFrame() }
                         "stop" -> main.post { stopAll("stopped by IT") }
                         // the technician's input: performed by IT Inventory Remote Support (accessibility service)
                         "tap", "long", "swipe", "in", "text", "enter" -> sendInput(text)
@@ -227,7 +228,9 @@ class RemoteCaptureService : Service() {
     private fun sendInput(json: String) {
         // "in" is a key ({"t":"in","k":"back"}): the Remote Support app calls it "key"
         val payload = if (json.contains("\"t\":\"in\"")) json.replace("\"t\":\"in\"", "\"t\":\"key\"") else json
-        sendBroadcast(Intent(ASSIST_ACTION).setPackage(ASSIST_PKG).putExtra("json", payload), ASSIST_PERMISSION)
+        // foreground: delivered at once (a background broadcast waits about half a second)
+        sendBroadcast(Intent(ASSIST_ACTION).setPackage(ASSIST_PKG).putExtra("json", payload).addFlags(Intent.FLAG_RECEIVER_FOREGROUND), ASSIST_PERMISSION)
+        Log.i(RemoteSessions.TAG, "input -> Remote Support: ${payload.take(60)}")
     }
 
     private fun keyFrame() {

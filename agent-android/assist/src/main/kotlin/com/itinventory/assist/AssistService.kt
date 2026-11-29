@@ -33,7 +33,9 @@ class AssistService : AccessibilityService() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val json = intent.getStringExtra("json") ?: return
-            runCatching { handle(JSONObject(json)) }.onFailure { Log.w(TAG, "input failed", it) }
+            runCatching { handle(JSONObject(json)) }
+                .onSuccess { Log.i(TAG, "input ${json.take(60)} -> $it") }
+                .onFailure { Log.w(TAG, "input failed", it) }
         }
     }
 
@@ -63,11 +65,11 @@ class AssistService : AccessibilityService() {
         return dm.widthPixels to dm.heightPixels
     }
 
-    private fun handle(j: JSONObject) {
+    private fun handle(j: JSONObject): Boolean {
         val (w, h) = screen()
         fun px(k: String) = (j.optDouble(k, 0.0).coerceIn(0.0, 1.0) * w).toFloat()
         fun py(k: String) = (j.optDouble(k, 0.0).coerceIn(0.0, 1.0) * h).toFloat()
-        when (j.optString("t")) {
+        return when (j.optString("t")) {
             "tap" -> gesture(px("x"), py("y"), px("x"), py("y"), TAP_MS)
             "long" -> gesture(px("x"), py("y"), px("x"), py("y"), LONG_MS)
             "swipe" -> gesture(px("x"), py("y"), px("x2"), py("y2"), j.optLong("ms", SWIPE_MS).coerceIn(50, 3000))
@@ -79,34 +81,33 @@ class AssistService : AccessibilityService() {
                     "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
                     "quick" -> GLOBAL_ACTION_QUICK_SETTINGS
                     "power" -> GLOBAL_ACTION_POWER_DIALOG
-                    "lock" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN else return
-                    else -> return
+                    "lock" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN else return false
+                    else -> return false
                 },
             )
             "text" -> typeText(j.optString("s"))
             "enter" -> enter()
+            else -> false
         }
     }
 
-    private fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long) {
+    private fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
         val path = Path().apply { moveTo(x1, y1); if (x1 != x2 || y1 != y2) lineTo(x2, y2) }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build(), null, null)
+        return dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build(), null, null)
     }
 
     /** Add text to the field that has the keyboard focus. */
-    private fun typeText(s: String) {
-        if (s.isEmpty()) return
-        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return
+    private fun typeText(s: String): Boolean {
+        if (s.isEmpty()) return false
+        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         val now = node.text?.toString().orEmpty().let { if (node.isShowingHintText) "" else it }
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, now + s) }
-        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
-    private fun enter() {
-        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-        }
+    private fun enter(): Boolean {
+        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
     }
 
     companion object {
