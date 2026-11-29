@@ -490,6 +490,14 @@ object AgentModule {
 
     @Provides
     @IntoSet
+    fun provideItinvServerMoveHandler(
+        @ApplicationContext context: Context,
+        capabilities: CapabilitySource,
+        hardwareId: HardwareIdSource,
+    ): CommandHandler = com.mdmesh.agent.service.ItinvServerMoveHandler(context.applicationContext, capabilities, hardwareId)
+
+    @Provides
+    @IntoSet
     fun provideItinvAutoStartHandler(@ApplicationContext context: Context): CommandHandler =
         com.mdmesh.agent.service.ItinvAutoStartHandler(context.applicationContext)
 
