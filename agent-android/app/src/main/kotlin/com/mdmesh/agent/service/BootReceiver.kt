@@ -55,6 +55,8 @@ class BootReceiver : BroadcastReceiver() {
                 }
                 // Re-arm the doze-proof heartbeat (AlarmManager alarms don't survive reboot).
                 runCatching { WakeKeepAlive.schedule(context) }
+                // IT Inventory: app rules (hidden / locked apps, install restrictions)
+                runCatching { com.mdmesh.core.itinv.ItinvApps.reapply(context) }
                 // IT Inventory: the app chosen to open at start-up (after a restart, not after an agent update)
                 if (intent.action == Intent.ACTION_BOOT_COMPLETED) runCatching { ItinvAutoStart.launchAfterBoot(context) }
             }

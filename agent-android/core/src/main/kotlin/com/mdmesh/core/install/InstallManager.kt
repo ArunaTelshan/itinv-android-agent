@@ -190,7 +190,7 @@ class InstallManager @Inject constructor(
             }
 
             // 3. Create + write EVERY part into ONE session + commit, awaiting the broadcast result.
-            val outcome = runCatching { commitInstall(req.packageName, fetched) }
+            val outcome = runCatching { com.mdmesh.core.itinv.ItinvApps.whileInstalling(context) { commitInstall(req.packageName, fetched) } }
                 .getOrElse { return InstallOutcome.Failure(null, "install session error: ${it.message}") }
 
             // 4. Optionally launch the app on success.

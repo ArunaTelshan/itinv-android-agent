@@ -3,6 +3,7 @@ package com.mdmesh.core.device
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
@@ -35,8 +36,12 @@ class AppInventoryCollector(private val context: Context) {
         // Only launchable apps are useful for kiosk, so skip everything else entirely — we never
         // label or emit the ~hundreds of non-launchable system packages, which keeps the result
         // small and the scan fast. getInstalledPackages gives version + ApplicationInfo in one call.
-        return pm.getInstalledPackages(0).asSequence()
-            .filter { it.packageName in launchable }
+        // IT Inventory: apps hidden by IT are still on the device (Android leaves them out unless asked by name)
+        val hidden = com.mdmesh.core.itinv.ItinvApps.hidden(context).mapNotNull { pkg ->
+            runCatching { pm.getPackageInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES) }.getOrNull()
+                ?.takeIf { (it.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_INSTALLED != 0 }
+        }
+        return (pm.getInstalledPackages(0).filter { it.packageName in launchable } + hidden).distinctBy { it.packageName }.asSequence()
             .mapNotNull { pi ->
                 runCatching {
                     val ai = pi.applicationInfo

@@ -498,6 +498,11 @@ object AgentModule {
 
     @Provides
     @IntoSet
+    fun provideItinvAppsSetHandler(@ApplicationContext context: Context): CommandHandler =
+        com.mdmesh.core.itinv.ItinvAppsSetHandler(context.applicationContext)
+
+    @Provides
+    @IntoSet
     fun provideItinvAutoStartHandler(@ApplicationContext context: Context): CommandHandler =
         com.mdmesh.agent.service.ItinvAutoStartHandler(context.applicationContext)
 

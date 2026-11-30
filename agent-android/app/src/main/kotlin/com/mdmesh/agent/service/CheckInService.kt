@@ -82,6 +82,12 @@ class CheckInService : LifecycleService() {
         }
     }
 
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.reapply(applicationContext) }
+        }
+    }
+
     // A device that gets its network back reconnects the wake socket now instead of sitting out its backoff.
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = transport.onNetworkAvailable()
@@ -103,6 +109,13 @@ class CheckInService : LifecycleService() {
             addAction(Intent.ACTION_BATTERY_LOW)
         }
         ContextCompat.registerReceiver(this, powerReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // IT Inventory: app rules again at each start, and when an app is installed ("only these apps" hides it)
+        ContextCompat.registerReceiver(
+            this, packageReceiver,
+            IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.reapply(applicationContext) }
         // Best effort: the system caps callbacks per app (API 30+ throws past it); the backoff still retries.
         runCatching { connectivity.registerDefaultNetworkCallback(networkCallback) }
             .onFailure { Log.w(TAG, "network callback not registered", it) }
@@ -203,6 +216,7 @@ class CheckInService : LifecycleService() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(powerReceiver) }
+        runCatching { unregisterReceiver(packageReceiver) }
         runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
         transport.stop()
         super.onDestroy()
