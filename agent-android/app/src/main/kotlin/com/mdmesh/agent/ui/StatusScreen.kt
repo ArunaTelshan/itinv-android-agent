@@ -131,6 +131,8 @@ class StatusScreen(
         // The server refused the credentials and could restore nothing: its own line under the ID.
         val lost = (id as? StatusUiState.DeviceIdUi.Known)?.credentialsLost == true
         credentialsLost.visibility = if (lost) View.VISIBLE else View.GONE
+        // IT Inventory: without credentials no update and no IT settings can come from the server
+        activity.findViewById<View>(R.id.status_it_card).visibility = if (lost) View.GONE else View.VISIBLE
         val error = (id as? StatusUiState.DeviceIdUi.Enrolling)?.lastError
         if (error == null) {
             enrollError.hide()

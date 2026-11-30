@@ -300,6 +300,7 @@
 
         <!-- IT Inventory: updates and the IT settings -->
         <LinearLayout
+            android:id="@+id/status_it_card"
             style="@style/Widget.MdmAgent.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
