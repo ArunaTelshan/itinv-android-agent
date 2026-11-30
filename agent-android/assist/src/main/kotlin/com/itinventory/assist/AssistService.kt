@@ -33,8 +33,9 @@ class AssistService : AccessibilityService() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val json = intent.getStringExtra("json") ?: return
-            runCatching { handle(JSONObject(json)) }
-                .onSuccess { Log.i(TAG, "input ${json.take(60)} -> $it") }
+            // never log the input itself: typed text can be a password
+            runCatching { val j = JSONObject(json); j.optString("t") to handle(j) }
+                .onSuccess { Log.i(TAG, "input ${it.first} -> ${it.second}") }
                 .onFailure { Log.w(TAG, "input failed", it) }
         }
     }

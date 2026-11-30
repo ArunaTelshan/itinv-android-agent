@@ -185,6 +185,13 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- IT Inventory: opens a lock screen without a PIN during a remote session -->
+        <activity
+            android:name=".remote.RemoteUnlockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service
             android:name=".remote.RemoteCaptureService"
             android:exported="false"

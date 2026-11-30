@@ -6,8 +6,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -22,6 +25,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
@@ -33,13 +37,13 @@ import com.mdmesh.core.command.CommandResults
 import com.mdmesh.proto.CommandEnvelope
 import com.mdmesh.proto.CommandResult
 import com.mdmesh.proto.ProtocolJson
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.net.InetAddress
@@ -59,7 +63,9 @@ import javax.net.SocketFactory
  * Frames to the viewer (binary): 1 byte type (1 = key frame with the codec setup in front, 2 = frame) + 8 bytes
  * presentation time (µs, big-endian) + H.264 Annex-B data. Text to the viewer: {"t":"info","w","h","control"} (again
  * whenever the picture size changes), {"t":"dping","c"} (echo it as {"t":"dpong","c"}), {"t":"stat",...} every 2 s.
- * From the viewer (text): {"t":"key"} asks for a key frame, {"t":"stop"} ends the session, input (see sendInput).
+ * From the viewer (text): {"t":"key"} asks for a key frame, {"t":"stop"} ends the session, input (see sendInput),
+ * {"t":"wake"} turns the screen on (and opens a lock screen that has no PIN). {"t":"screen","on","locked","secure"} to
+ * the viewer whenever the screen goes off, comes on or is unlocked.
  *
  * Latency first: the phone measures how long its frames wait (send queue + ping echo) and adapts the bitrate, and
  * between quality steps the picture size and frame rate; frames that would arrive late are skipped, never queued.
@@ -93,12 +99,63 @@ class ItinvRemoteStartHandler(private val context: Context) : CommandHandler {
             return CommandResults.failed(command, "bad session")
         }
         RemoteSessions.pending = p
+        // asleep: Android would hold the screen-sharing step back until someone wakes the device
+        if (!RemoteScreen.isOn(context)) { RemoteScreen.wake(context); delay(WAKE_WAIT_MS) }
         context.startActivity(
             Intent(context, RemoteConsentActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
         )
         CommandResults.done(command, "screen sharing requested")
     }.getOrElse { CommandResults.failed(command, it.message ?: "remote start failed") }
+
+    private companion object { const val WAKE_WAIT_MS = 700L }
+}
+
+/** The device's screen: on or off, locked or not, and waking it. */
+object RemoteScreen {
+    fun isOn(context: Context): Boolean = context.getSystemService(PowerManager::class.java)?.isInteractive != false
+    fun isLocked(context: Context): Boolean = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+    /** Locked with a PIN, pattern or password: only the person (or a reset) can open it. */
+    fun isSecure(context: Context): Boolean = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+
+    /** Turn the screen on now, for at least [WAKE_MS]. */
+    @Suppress("DEPRECATION")
+    fun wake(context: Context) {
+        runCatching {
+            context.getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "itinv:wake")
+                .acquire(WAKE_MS)
+        }.onFailure { Log.w(RemoteSessions.TAG, "wake", it) }
+    }
+
+    private const val WAKE_MS = 15_000L
+}
+
+/** Opens a lock screen that has no PIN (Android shows the PIN screen when there is one). Shows nothing of its own. */
+class RemoteUnlockActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        showOverLock(this)
+        val km = getSystemService(KeyguardManager::class.java)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || km == null || !km.isKeyguardLocked) { finish(); return }
+        km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() { finish() }
+            override fun onDismissCancelled() { finish() }
+            override fun onDismissError() { finish() }
+        })
+        Handler(Looper.getMainLooper()).postDelayed({ if (!isFinishing) finish() }, 8_000L)
+    }
+}
+
+/** This activity may appear over the lock screen and turns the screen on. */
+private fun showOverLock(a: Activity) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        a.setShowWhenLocked(true)
+        a.setTurnScreenOn(true)
+    } else {
+        @Suppress("DEPRECATION")
+        a.window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+    }
 }
 
 class ItinvRemoteStopHandler(private val context: Context) : CommandHandler {
@@ -113,6 +170,7 @@ class ItinvRemoteStopHandler(private val context: Context) : CommandHandler {
 class RemoteConsentActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showOverLock(this)
         val mpm = getSystemService(MediaProjectionManager::class.java)
         @Suppress("DEPRECATION")
         startActivityForResult(mpm.createScreenCaptureIntent(), REQ)
@@ -171,7 +229,8 @@ class RemoteCaptureService : Service() {
     // adaptation state (drain thread only)
     // direct connection (WebRTC, ItinvRtc.kt): made on the browser's first offer
     @Volatile private var rtc: RtcLink? = null
-    private var screenLock: android.os.PowerManager.WakeLock? = null
+    private var screenLock: PowerManager.WakeLock? = null
+    private var screenReceiver: BroadcastReceiver? = null
     @Volatile private var rtcWanted = false
     private var rtcActive = false
 
@@ -216,6 +275,7 @@ class RemoteCaptureService : Service() {
         running = true
         caps = s
         keepScreenOn()
+        watchScreen()
         val mpm = getSystemService(MediaProjectionManager::class.java)
         val mp = mpm.getMediaProjection(code, data) ?: error("no projection")
         projection = mp
@@ -257,7 +317,8 @@ class RemoteCaptureService : Service() {
                         "key" -> { seen(); webSocket.send(infoJson()); keyWanted = true }
                         "stop" -> main.post { stopAll("stopped by IT") }
                         // the technician's input: performed by IT Inventory Remote Support (accessibility service)
-                        in INPUT_TYPES -> { seen(); sendInput(text) }
+                        "wake" -> { seen(); main.post { wakeScreen() } }
+                        in INPUT_TYPES -> { seen(); input(text) }
                     }
                 }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { main.post { stopAll("closed") } }
@@ -277,7 +338,55 @@ class RemoteCaptureService : Service() {
     }
 
     private fun infoJson(): String =
-        JSONObject().put("t", "info").put("w", w).put("h", h).put("control", assistReady()).put("rtc", caps.ice != null).toString()
+        JSONObject().put("t", "info").put("w", w).put("h", h).put("control", assistReady()).put("rtc", caps.ice != null)
+            .put("on", RemoteScreen.isOn(this)).put("locked", RemoteScreen.isLocked(this)).put("secure", RemoteScreen.isSecure(this)).toString()
+
+    private fun sendScreen() {
+        socket?.send(
+            JSONObject().put("t", "screen").put("on", RemoteScreen.isOn(this))
+                .put("locked", RemoteScreen.isLocked(this)).put("secure", RemoteScreen.isSecure(this)).toString(),
+        )
+    }
+
+    /** Tell the viewer when the screen goes off, comes on or is unlocked. */
+    private fun watchScreen() {
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { sendScreen() }
+        }
+        registerReceiver(
+            r,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
+            },
+        )
+        screenReceiver = r
+    }
+
+    /** The technician's Wake: screen on, and a lock screen without a PIN is opened (main thread). */
+    private fun wakeScreen() {
+        if (!running) return
+        Log.i(RemoteSessions.TAG, "wake")
+        // a held wake lock does not turn the screen on again: take it anew
+        runCatching { screenLock?.takeIf { it.isHeld }?.release() }
+        keepScreenOn()
+        keyWanted = true
+        main.postDelayed({
+            if (running && RemoteScreen.isLocked(this) && !RemoteScreen.isSecure(this)) {
+                runCatching {
+                    startActivity(
+                        Intent(this, RemoteUnlockActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
+                    )
+                }.onFailure { Log.w(RemoteSessions.TAG, "unlock", it) }
+            }
+            sendScreen()
+        }, 500L)
+    }
+
+    /** A tap or key: with the screen off it wakes the device (and does nothing else), like its power button. */
+    private fun input(text: String) {
+        if (!RemoteScreen.isOn(this)) main.post { wakeScreen() } else sendInput(text)
+    }
 
     /** The direct link, made on first use (only when the server allows it). */
     @Synchronized
@@ -298,7 +407,7 @@ class RemoteCaptureService : Service() {
 
     private fun onDirectInput(text: String) {
         val t = runCatching { JSONObject(text).optString("t") }.getOrDefault("")
-        if (t in INPUT_TYPES) sendInput(text)
+        if (t == "wake") main.post { wakeScreen() } else if (t in INPUT_TYPES) input(text)
     }
 
     /** Point the screen mirror at the direct link or back at the relay encoder (drain thread). */
@@ -558,6 +667,8 @@ class RemoteCaptureService : Service() {
         surface = null
         runCatching { screenLock?.takeIf { it.isHeld }?.release() }
         screenLock = null
+        screenReceiver?.let { r -> runCatching { unregisterReceiver(r) } }
+        screenReceiver = null
         runCatching { projection?.stop() }
         projection = null
         main.removeCallbacksAndMessages(null)
