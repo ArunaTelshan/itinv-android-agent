@@ -45,6 +45,20 @@ class MainActivity : ComponentActivity() {
                 model.state.collect(screen::render)
             }
         }
+        // IT Inventory: updates and the IT settings
+        val say = findViewById<android.widget.TextView>(R.id.status_update_text)
+        say.text = getString(R.string.update_version, BuildConfig.VERSION_NAME)
+        findViewById<android.view.View>(R.id.status_update).setOnClickListener { b ->
+            b.isEnabled = false
+            say.text = getString(R.string.update_checking)
+            lifecycleScope.launch {
+                say.text = checkForUpdate()
+                b.isEnabled = true
+            }
+        }
+        findViewById<android.view.View>(R.id.status_it).setOnClickListener {
+            startActivity(Intent(this, com.mdmesh.agent.itinv.ItSettingsActivity::class.java))
+        }
         // Grant our own POST_NOTIFICATIONS as Device Owner BEFORE starting the foreground
         // service, so the "MDMesh active" notification is visible on Android 13+.
         notificationPermission.ensure()
@@ -69,6 +83,34 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.refresh()
+        findViewById<android.view.View>(R.id.status_it).visibility =
+            if (com.mdmesh.core.itinv.ItinvUnlock.available(this)) android.view.View.VISIBLE else android.view.View.GONE
+    }
+
+    /** Ask the server for its newest agent; when there is one, a check-in now makes it install at once. */
+    private suspend fun checkForUpdate(): String {
+        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val base = com.mdmesh.core.config.ServerConfigStore(applicationContext).baseUrl()
+                val con = java.net.URL("$base/api/android/agent_version.php").openConnection() as java.net.HttpURLConnection
+                con.connectTimeout = 10_000
+                con.readTimeout = 10_000
+                try {
+                    if (con.responseCode != 200) null
+                    else org.json.JSONObject(con.inputStream.bufferedReader().use { it.readText().take(2000) }).optString("version").ifEmpty { null }
+                } finally {
+                    con.disconnect()
+                }
+            }.getOrNull()
+        } ?: return getString(R.string.update_failed)
+        fun parts(v: String) = v.split('.').map { it.toIntOrNull() ?: 0 }
+        val a = parts(found)
+        val b = parts(BuildConfig.VERSION_NAME)
+        val newer = (0 until maxOf(a.size, b.size)).map { (a.getOrElse(it) { 0 }).compareTo(b.getOrElse(it) { 0 }) }.firstOrNull { it != 0 } ?: 0
+        if (newer <= 0) return getString(R.string.update_none, BuildConfig.VERSION_NAME)
+        com.mdmesh.core.telemetry.EventLog(applicationContext).record("itinvUpdateCheck")
+        com.mdmesh.core.sync.CheckInWorker.scheduleAfterCurrent(applicationContext)
+        return getString(R.string.update_found, found)
     }
 
     override fun onStop() {

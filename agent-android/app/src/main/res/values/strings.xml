@@ -81,4 +81,33 @@
     <string name="kiosk_exit_locked_title">Exit locked</string>
     <!-- %1$s = how long, from ExitPinGate.describe ("5 minutes"). -->
     <string name="kiosk_exit_locked_message">Too many wrong PINs. Try again in %1$s.</string>
+
+    <!-- IT Inventory: updates and the IT settings -->
+    <string name="update_version">Agent version %1$s</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_none">Version %1$s is the newest.</string>
+    <string name="update_found">Version %1$s found. It installs by itself in a few minutes, unless your IT team holds updates back.</string>
+    <string name="update_failed">Could not reach the server. Check the internet connection and try again.</string>
+    <string name="it_title">IT settings</string>
+    <string name="it_off">IT settings are switched off for this device.</string>
+    <string name="it_locked_help">For your IT team. They can unlock this from the inventory, or give you a code for this number:</string>
+    <string name="it_code_hint">Code from IT</string>
+    <string name="it_unlock">Unlock</string>
+    <string name="it_wrong">That code is not right. Check the number with IT.</string>
+    <string name="it_wait">Too many wrong codes. Try again in %1$d min with the new number.</string>
+    <string name="it_unlocked_for">Unlocked for %1$d:%2$02d</string>
+    <string name="it_lock_now">Lock now</string>
+    <string name="it_wifi">Wi-Fi settings</string>
+    <string name="it_apps">Apps</string>
+    <string name="it_state_allowed">Allowed</string>
+    <string name="it_state_hidden">Hidden</string>
+    <string name="it_state_locked">Locked</string>
+    <string name="it_state_temp">Allowed until %1$s</string>
+    <string name="it_by_policy">\u0020· set by a policy</string>
+    <string name="it_do_hour">Allow for 1 hour</string>
+    <string name="it_do_temp_end">End the temporary permission</string>
+    <string name="it_do_lock">Lock</string>
+    <string name="it_do_hide">Hide</string>
+    <string name="it_do_allow">Allow</string>
 </resources>

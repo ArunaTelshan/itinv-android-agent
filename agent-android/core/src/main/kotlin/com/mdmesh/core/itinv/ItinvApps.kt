@@ -31,6 +31,12 @@ import org.json.JSONObject
  *  - mode "only": every other app a person could open is hidden, also ones installed later. "list": others are left alone.
  *  - keep: packages that can't be uninstalled.
  *  - install: "" | "unknown" (no APK files) | "block" (no installs at all; the agent's own still work, [whileInstalling]).
+ *  - policy: the packages a policy decides (they can't be changed on the device for good). temp: package -> until (ms):
+ *    allowed for a while whatever the rules say. it: the IT settings on the device ({minutes, change: "all" | "temp"}),
+ *    null = off. ack: the newest on-device change this document already takes into account.
+ *
+ * Changes made on the device ([setLocal], [setTemp]) apply at once, are reported as events, and stay until a document
+ * acknowledges them.
  *
  * What this set is remembered, so leaving a rule out takes back exactly that and nothing else. What a device needs to
  * stay usable (home screen, phone, Settings, keyboards, system parts, the agent and Remote Support, kiosk apps) is never
@@ -44,7 +50,15 @@ data class AppsDoc(
     val apps: Map<String, String> = emptyMap(),
     val keep: List<String> = emptyList(),
     val install: String = "",
+    val policy: List<String> = emptyList(),
+    val temp: Map<String, Long> = emptyMap(),
+    val ack: Long = 0,
+    val it: ItDoc? = null,
 )
+
+/** The IT settings on the device: how long an unlock lasts, and whether rules can be changed or only suspended. */
+@Serializable
+data class ItDoc(val minutes: Int = 15, val change: String = "all")
 
 object ItinvApps {
     private const val TAG = "ItinvApps"
@@ -54,7 +68,10 @@ object ItinvApps {
     private const val K_LOCKED = "locked"
     private const val K_KEPT = "kept"
     private const val K_RESTR = "restrictions"
+    private const val K_LOCAL = "local"
+    private const val K_LAST_TS = "last_ts"
     private const val ASSIST = "com.itinventory.assist"
+    private const val MAX_TEMP_MS = 7L * 24 * 60 * 60_000
 
     /** Never hidden or locked, besides what [protectedPackages] finds on this device. */
     private val ALWAYS = setOf(
@@ -75,10 +92,93 @@ object ItinvApps {
     /** Packages hidden here (an app list has to ask for them by name). */
     fun hidden(c: Context): Set<String> = set(c, K_HIDDEN)
 
+    /** The document in force. */
+    fun doc(c: Context): AppsDoc? = prefs(c).getString(K_DOC, null)
+        ?.let { runCatching { ProtocolJson.json.decodeFromString(AppsDoc.serializer(), it) }.getOrNull() }
+
+    fun itDoc(c: Context): ItDoc? = doc(c)?.it
+
     /** Keep and apply a new document. Returns the outcome (JSON). */
+    @Synchronized
     fun store(c: Context, doc: AppsDoc): JSONObject {
-        prefs(c).edit().putString(K_DOC, ProtocolJson.json.encodeToString(AppsDoc.serializer(), doc)).commit()
+        // changes made here that the document already takes into account (or a policy now decides) are done with
+        val local = local(c)
+        for (k in local.keys().asSequence().toList()) {
+            val e = local.optJSONObject(k)
+            if (e == null || e.optLong("t") <= doc.ack || (k.startsWith("r:") && k.substring(2) in doc.policy)) local.remove(k)
+        }
+        prefs(c).edit().putString(K_DOC, ProtocolJson.json.encodeToString(AppsDoc.serializer(), doc)).putString(K_LOCAL, local.toString()).commit()
         return apply(c, doc)
+    }
+
+    private fun local(c: Context): JSONObject =
+        prefs(c).getString(K_LOCAL, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+
+    private fun keepLocal(c: Context, key: String, value: JSONObject, event: JSONObject) {
+        val ts = maxOf(prefs(c).getLong(K_LAST_TS, 0L) + 1, System.currentTimeMillis())
+        val local = local(c).put(key, value.put("t", ts))
+        prefs(c).edit().putLong(K_LAST_TS, ts).putString(K_LOCAL, local.toString()).commit()
+        com.mdmesh.core.telemetry.EventLog(c).record("itinvAppRule", event.put("t", ts).toString())
+        reapply(c)
+    }
+
+    /** A change made on the device: hide, lock or allow an app (not one a policy decides). */
+    @Synchronized
+    fun setLocal(c: Context, pkg: String, rule: String, ref: String) {
+        if (rule !in setOf("hide", "lock", "allow") || pkg in doc(c)?.policy.orEmpty()) return
+        keepLocal(c, "r:$pkg", JSONObject().put("r", rule), JSONObject().put("p", pkg).put("r", rule).put("u", ref))
+    }
+
+    /** Allow an app for a while (until, ms), or end that (0). */
+    @Synchronized
+    fun setTemp(c: Context, pkg: String, until: Long, ref: String) {
+        keepLocal(c, "t:$pkg", JSONObject().put("e", until), JSONObject().put("p", pkg).put("e", until).put("u", ref))
+    }
+
+    /** Apps allowed for now: package -> until. */
+    private fun temps(c: Context, doc: AppsDoc, now: Long): Map<String, Long> {
+        val out = HashMap(doc.temp)
+        val local = local(c)
+        local.keys().forEach { k -> if (k.startsWith("t:")) out[k.substring(2)] = local.optJSONObject(k)?.optLong("e") ?: 0L }
+        // an hour means an hour: a wrong clock can't stretch it past a week
+        return out.filterValues { it > now && it < now + MAX_TEMP_MS }
+    }
+
+    /** The rules in force: the document's, the changes made here, and what is allowed for now. */
+    private fun rules(c: Context, doc: AppsDoc): Map<String, String> {
+        val out = LinkedHashMap(doc.apps)
+        val local = local(c)
+        local.keys().forEach { k ->
+            val pkg = k.substring(2)
+            if (k.startsWith("r:") && pkg !in doc.policy) local.optJSONObject(k)?.optString("r")?.let { out[pkg] = it }
+        }
+        temps(c, doc, System.currentTimeMillis()).keys.forEach { out[it] = "allow" }
+        return out
+    }
+
+    data class AppState(val pkg: String, val label: String, val hidden: Boolean, val locked: Boolean, val byPolicy: Boolean, val tempUntil: Long)
+
+    /** The apps a person can open, and the hidden ones, for the IT settings screen. */
+    fun list(c: Context): List<AppState> {
+        val doc = doc(c) ?: AppsDoc()
+        val hidden = set(c, K_HIDDEN); val locked = set(c, K_LOCKED)
+        val temp = temps(c, doc, System.currentTimeMillis())
+        val prot = protectedPackages(c, dpm(c))
+        return (launchable(c) + hidden).filter { it !in prot && installed(c, it) }.map { pkg ->
+            val label = info(c, pkg)?.let { runCatching { c.packageManager.getApplicationLabel(it).toString() }.getOrNull() } ?: pkg
+            AppState(pkg, label, pkg in hidden, pkg in locked, pkg in doc.policy, temp[pkg] ?: 0L)
+        }.sortedWith(compareBy({ !(it.hidden || it.locked || it.tempUntil > 0) }, { it.label.lowercase() }))
+    }
+
+    /** Wake up when the next temporary permission ends. */
+    private fun schedule(c: Context, next: Long?) {
+        val am = c.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
+        val pi = android.app.PendingIntent.getBroadcast(
+            c, 7411, Intent().setClassName(c.packageName, "com.mdmesh.agent.itinv.ItinvAppsAlarm"),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (next == null) am.cancel(pi)
+        else am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, next + 1000L, pi)
     }
 
     /** Apply the kept document again (start-up, an agent update, an app was installed). */
@@ -99,17 +199,19 @@ object ItinvApps {
 
         val hide = LinkedHashSet<String>()
         val lock = LinkedHashSet<String>()
-        doc.apps.forEach { (pkg, rule) -> if (rule == "hide") hide += pkg else if (rule == "lock") lock += pkg }
+        val rules = rules(c, doc)
+        schedule(c, temps(c, doc, System.currentTimeMillis()).values.minOrNull())
+        rules.forEach { (pkg, rule) -> if (rule == "hide") hide += pkg else if (rule == "lock") lock += pkg }
         if (doc.mode == "only") {
-            (launchable(c) + set(c, K_HIDDEN)).forEach { if (it !in doc.apps && it !in prot) hide += it }
+            (launchable(c) + set(c, K_HIDDEN)).forEach { if (it !in rules && it !in prot) hide += it }
         }
         for (pkg in (hide + lock).toList()) {
             if (pkg in prot || isSystemPart(c, pkg)) {
                 hide -= pkg; lock -= pkg
-                if (pkg in doc.apps) kept0.put(pkg)
+                if (pkg in rules) kept0.put(pkg)
             } else if (!installed(c, pkg)) {
                 hide -= pkg; lock -= pkg
-                if (pkg in doc.apps) missing.put(pkg)
+                if (pkg in rules) missing.put(pkg)
             }
         }
 

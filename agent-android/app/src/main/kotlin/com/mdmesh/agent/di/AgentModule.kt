@@ -498,6 +498,16 @@ object AgentModule {
 
     @Provides
     @IntoSet
+    fun provideItinvUnlockKeyHandler(@ApplicationContext context: Context): CommandHandler =
+        com.mdmesh.agent.itinv.ItinvUnlockKeyHandler(context.applicationContext)
+
+    @Provides
+    @IntoSet
+    fun provideItinvUnlockOpenHandler(@ApplicationContext context: Context): CommandHandler =
+        com.mdmesh.agent.itinv.ItinvUnlockOpenHandler(context.applicationContext)
+
+    @Provides
+    @IntoSet
     fun provideItinvAppsSetHandler(@ApplicationContext context: Context): CommandHandler =
         com.mdmesh.core.itinv.ItinvAppsSetHandler(context.applicationContext)
 

@@ -236,6 +236,17 @@
             android:name=".service.KeepAliveReceiver"
             android:exported="false" />
 
+        <!-- IT Inventory: the IT settings on the device, and the end of a temporary app permission -->
+        <activity
+            android:name=".itinv.ItSettingsActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:lockTaskMode="if_whitelisted"
+            android:windowSoftInputMode="adjustResize" />
+        <receiver
+            android:name=".itinv.ItinvAppsAlarm"
+            android:exported="false" />
+
         <!-- App install/uninstall telemetry events. -->
         <receiver
             android:name=".service.PackageEventReceiver"

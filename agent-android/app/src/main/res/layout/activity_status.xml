@@ -297,5 +297,38 @@
                 android:layout_marginTop="@dimen/mdm_space_8"
                 android:visibility="gone" />
         </LinearLayout>
+
+        <!-- IT Inventory: updates and the IT settings -->
+        <LinearLayout
+            style="@style/Widget.MdmAgent.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/mdm_space_16">
+
+            <TextView
+                android:id="@+id/status_update_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:textAppearance="@style/TextAppearance.MdmAgent.BodyMedium"
+                tools:text="@string/update_version" />
+
+            <Button
+                android:id="@+id/status_update"
+                style="@style/Widget.MdmAgent.Button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/mdm_space_8"
+                android:text="@string/update_check" />
+
+            <Button
+                android:id="@+id/status_it"
+                style="@style/Widget.MdmAgent.Button.Outlined"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/mdm_space_8"
+                android:text="@string/it_title"
+                android:visibility="gone" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>
