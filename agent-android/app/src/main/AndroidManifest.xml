@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Keeps a heartbeat check-in that outlasts its alarm broadcast (an install) running while idle. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- IT Inventory: turn the screen on for a remote support session (Android 14+ asks for it) -->
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -181,13 +183,26 @@
              service streams the screen to the inventory's relay while showing a notification with Stop. -->
         <activity
             android:name=".remote.RemoteConsentActivity"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
             android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- IT Inventory: turns the screen on for a remote session -->
+        <activity
+            android:name=".remote.RemoteWakeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- IT Inventory: opens a lock screen without a PIN during a remote session -->
         <activity
             android:name=".remote.RemoteUnlockActivity"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
             android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"

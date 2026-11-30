@@ -100,7 +100,12 @@ class ItinvRemoteStartHandler(private val context: Context) : CommandHandler {
         }
         RemoteSessions.pending = p
         // asleep: Android would hold the screen-sharing step back until someone wakes the device
-        if (!RemoteScreen.isOn(context)) { RemoteScreen.wake(context); delay(WAKE_WAIT_MS) }
+        if (!RemoteScreen.isOn(context)) {
+            RemoteScreen.wake(context)
+            for (i in 0 until WAKE_STEPS) { delay(WAKE_WAIT_MS); if (RemoteScreen.isOn(context)) break }
+            delay(WAKE_WAIT_MS)
+            Log.i(RemoteSessions.TAG, "woken: ${RemoteScreen.isOn(context)}")
+        }
         context.startActivity(
             Intent(context, RemoteConsentActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
@@ -108,7 +113,10 @@ class ItinvRemoteStartHandler(private val context: Context) : CommandHandler {
         CommandResults.done(command, "screen sharing requested")
     }.getOrElse { CommandResults.failed(command, it.message ?: "remote start failed") }
 
-    private companion object { const val WAKE_WAIT_MS = 700L }
+    private companion object {
+        const val WAKE_WAIT_MS = 300L
+        const val WAKE_STEPS = 10
+    }
 }
 
 /** The device's screen: on or off, locked or not, and waking it. */
@@ -126,9 +134,28 @@ object RemoteScreen {
                 .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "itinv:wake")
                 .acquire(WAKE_MS)
         }.onFailure { Log.w(RemoteSessions.TAG, "wake", it) }
+        // newer Android ignores a wake lock without the turn-screen-on permission; an activity that declares it works
+        if (!isOn(context)) {
+            runCatching {
+                context.startActivity(
+                    Intent(context, RemoteWakeActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
+                )
+            }.onFailure { Log.w(RemoteSessions.TAG, "wake screen", it) }
+        }
     }
 
     private const val WAKE_MS = 15_000L
+}
+
+/** Turns the screen on (declared in the manifest: showWhenLocked, turnScreenOn) and closes. Shows nothing of its own. */
+class RemoteWakeActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        showOverLock(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Handler(Looper.getMainLooper()).postDelayed({ if (!isFinishing) finish() }, 2_500L)
+    }
 }
 
 /** Opens a lock screen that has no PIN (Android shows the PIN screen when there is one). Shows nothing of its own. */
@@ -369,6 +396,7 @@ class RemoteCaptureService : Service() {
         // a held wake lock does not turn the screen on again: take it anew
         runCatching { screenLock?.takeIf { it.isHeld }?.release() }
         keepScreenOn()
+        RemoteScreen.wake(this)
         keyWanted = true
         main.postDelayed({
             if (running && RemoteScreen.isLocked(this) && !RemoteScreen.isSecure(this)) {

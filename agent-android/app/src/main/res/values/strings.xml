@@ -92,6 +92,7 @@
     <string name="it_title">IT settings</string>
     <string name="it_off">IT settings are switched off for this device.</string>
     <string name="it_locked_help">For your IT team. They can unlock this from the inventory, or give you a code for this number:</string>
+    <string name="it_device">Device %1$d</string>
     <string name="it_code_hint">Code from IT</string>
     <string name="it_unlock">Unlock</string>
     <string name="it_wrong">That code is not right. Check the number with IT.</string>

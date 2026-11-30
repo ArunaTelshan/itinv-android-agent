@@ -81,6 +81,8 @@ class ItSettingsActivity : ComponentActivity() {
 
     private fun drawLocked() {
         root.addView(text(getString(R.string.it_locked_help)))
+        val device = ItinvUnlock.device(this)
+        if (device > 0) root.addView(text(getString(R.string.it_device, device)).apply { gravity = Gravity.CENTER })
         number = text("", R.style.TextAppearance_MdmAgent_TitleMedium).apply { textSize = 30f; gravity = Gravity.CENTER; setPadding(0, 24, 0, 24) }
         root.addView(number)
         val input = EditText(this, null, 0, R.style.Widget_MdmAgent_EditText).apply {
@@ -182,12 +184,17 @@ class ItSettingsActivity : ComponentActivity() {
 class ItinvUnlockKeyHandler(private val context: Context) : CommandHandler {
     override val type: String = "itinv.unlock.key"
 
-    @Serializable private data class Payload(val key: String = "")
+    /** [techs]: JSON {technician id: key made for this device}. */
+    @Serializable private data class Payload(val key: String = "", val id: Long = 0, val techs: String = "{}")
 
     override suspend fun handle(command: CommandEnvelope): CommandResult = runCatching {
-        val key = command.payload?.let { ProtocolJson.json.decodeFromJsonElement(Payload.serializer(), it) }?.key.orEmpty()
-        if (!key.matches(Regex("^[0-9a-f]{64}$"))) return CommandResults.failed(command, "bad key")
-        ItinvUnlock.setKey(context, key)
+        val p = command.payload?.let { ProtocolJson.json.decodeFromJsonElement(Payload.serializer(), it) } ?: Payload()
+        val hex = Regex("^[0-9a-f]{64}$")
+        if (!p.key.matches(hex)) return CommandResults.failed(command, "bad key")
+        val j = org.json.JSONObject(p.techs.ifEmpty { "{}" })
+        val techs = j.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { id -> id to j.optString(k) } }
+            .filter { (_, k) -> k.matches(hex) }.take(200).toMap()
+        ItinvUnlock.setKeys(context, p.key, p.id, techs)
         CommandResults.done(command)
     }.getOrElse { CommandResults.failed(command, "key not stored") }
 }

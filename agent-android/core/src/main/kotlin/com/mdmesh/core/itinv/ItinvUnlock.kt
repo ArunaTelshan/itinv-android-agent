@@ -17,6 +17,10 @@ import javax.crypto.spec.SecretKeySpec
  *  - Offline: the screen shows a one-time number. IT types it in the inventory and reads back a code, which is an HMAC of
  *    that number with a key only this device and its server hold. It works once, here, for that number.
  *
+ *  - Without the inventory: a technician's own IT Unlock tool makes the code from the device number and the one-time
+ *    number. Each technician has a secret of their own; this device only holds keys made from those secrets for this
+ *    device, so nothing here helps anywhere else, and the server can take one technician out.
+ *
  * An unlock lives in memory only (a restart locks), for the minutes the policy allows. Five wrong codes make a new number
  * and a five-minute pause. Every unlock and change is reported with who was behind it ([ref]).
  */
@@ -26,6 +30,8 @@ object ItinvUnlock {
     private const val PREFS = "itinv_unlock"
     private const val K_KEY = "key"
     private const val K_NUM = "number"
+    private const val K_DEVICE = "device"
+    private const val K_TECHS = "techs"
     private const val K_NUM_AT = "number_at"
     private const val K_TRIES = "tries"
     private const val K_WAIT = "wait_until"
@@ -39,7 +45,19 @@ object ItinvUnlock {
 
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun setKey(c: Context, key: String) { prefs(c).edit().putString(K_KEY, key).remove(K_NUM).commit() }
+    /** [techs]: technician id -> the key made for this device. */
+    fun setKeys(c: Context, key: String, device: Long, techs: Map<Long, String>) {
+        val t = JSONObject()
+        techs.forEach { (id, k) -> t.put(id.toString(), k) }
+        prefs(c).edit().putString(K_KEY, key).putLong(K_DEVICE, device).putString(K_TECHS, t.toString()).commit()
+    }
+
+    /** This device's number in the inventory (the IT Unlock tool needs it). */
+    fun device(c: Context): Long = prefs(c).getLong(K_DEVICE, 0L)
+
+    private fun techs(c: Context): Map<String, String> =
+        prefs(c).getString(K_TECHS, null)?.let { s -> runCatching { JSONObject(s) }.getOrNull() }
+            ?.let { j -> j.keys().asSequence().associateWith { k -> j.optString(k) } }.orEmpty()
 
     /** A policy switched the IT settings on, and the server has given this device its key. */
     fun available(c: Context): Boolean = ItinvApps.itDoc(c) != null && !prefs(c).getString(K_KEY, null).isNullOrEmpty()
@@ -72,7 +90,11 @@ object ItinvUnlock {
         val key = prefs(c).getString(K_KEY, null)?.takeIf { k -> k.isNotEmpty() } ?: return Outcome.OFF
         if (waitSeconds(c) > 0) return Outcome.WAIT
         val n = number(c)
-        val ok = MessageDigest.isEqual(code(key, n).toByteArray(), typed.filter(Char::isDigit).toByteArray())
+        val given = typed.filter(Char::isDigit).toByteArray()
+        // every key is tried, so the time taken says nothing
+        var ref = if (MessageDigest.isEqual(code(key, n).toByteArray(), given)) "c:$n" else ""
+        techs(c).forEach { (id, k) -> if (MessageDigest.isEqual(code(k, n).toByteArray(), given) && ref.isEmpty()) ref = "t:$id:$n" }
+        val ok = ref.isNotEmpty()
         val now = System.currentTimeMillis()
         if (!ok) {
             val tries = prefs(c).getInt(K_TRIES, 0) + 1
@@ -81,7 +103,7 @@ object ItinvUnlock {
             return Outcome.WRONG
         }
         fresh(c, now)
-        open(c, "c:$n", it.minutes)
+        open(c, ref, it.minutes)
         return Outcome.OPEN
     }
 
