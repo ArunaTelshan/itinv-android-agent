@@ -47,9 +47,25 @@ class ItinvWifiSetHandler(private val wifi: () -> WifiManager?) : CommandHandler
         val sec = p.security.uppercase()
         if (sec != "NONE" && pass.isEmpty()) return CommandResults.failed(command, "a password is needed for a $sec network")
         val wm = wifi() ?: return CommandResults.failed(command, "no Wi-Fi on this device")
+        if (ItinvWifi.save(wm, ssid, sec, pass, p.hidden) == -1) return CommandResults.failed(command, "Android refused the network")
+        CommandResults.done(command, "saved Wi-Fi network $ssid")
+    }.getOrElse { CommandResults.failed(command, it.message ?: "Wi-Fi network not saved") }
+
+    companion object {
+        const val TYPE = "itinv.wifi.set"
+        private const val MAX_SSID = 32
+    }
+}
+
+/** Saving and joining Wi-Fi networks as the device owner (also while people may not change Wi-Fi). */
+@Suppress("DEPRECATION")
+object ItinvWifi {
+    /** Save (or replace) a network. Returns its id, or -1 when Android refused it. */
+    @SuppressLint("MissingPermission")
+    fun save(wm: WifiManager, ssid: String, sec: String, pass: String, hidden: Boolean): Int {
         val cfg = WifiConfiguration().apply {
             SSID = quoted(ssid)
-            hiddenSSID = p.hidden
+            hiddenSSID = hidden
             when (sec) {
                 "NONE" -> allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
                 "WEP" -> {
@@ -71,16 +87,30 @@ class ItinvWifiSetHandler(private val wifi: () -> WifiManager?) : CommandHandler
         // replace an earlier copy of the same network
         runCatching { wm.configuredNetworks?.filter { it.SSID == quoted(ssid) }?.forEach { wm.removeNetwork(it.networkId) } }
         val id = wm.addNetwork(cfg)
-        if (id == -1) return CommandResults.failed(command, "Android refused the network")
+        if (id == -1) return -1
         wm.enableNetwork(id, false)
-        @Suppress("DEPRECATION") wm.saveConfiguration()
-        CommandResults.done(command, "saved Wi-Fi network $ssid")
-    }.getOrElse { CommandResults.failed(command, it.message ?: "Wi-Fi network not saved") }
-
-    companion object {
-        const val TYPE = "itinv.wifi.set"
-        private const val MAX_SSID = 32
+        wm.saveConfiguration()
+        return id
     }
+
+    /** Save a network and join it now; the others stay saved and usable. */
+    @SuppressLint("MissingPermission")
+    fun join(wm: WifiManager, ssid: String, sec: String, pass: String, hidden: Boolean): Boolean {
+        if (!wm.isWifiEnabled) wm.isWifiEnabled = true
+        val id = save(wm, ssid, sec, pass, hidden)
+        if (id == -1) return false
+        wm.enableNetwork(id, true)
+        // older Android switches the others off for that: on again
+        runCatching { wm.configuredNetworks?.filter { it.networkId != id }?.forEach { wm.enableNetwork(it.networkId, false) } }
+        wm.reconnect()
+        return true
+    }
+
+    /** Networks in range, strongest first (empty when Android does not say). */
+    @SuppressLint("MissingPermission")
+    fun nearby(wm: WifiManager): List<String> = runCatching {
+        wm.scanResults.orEmpty().sortedByDescending { it.level }.map { it.SSID.orEmpty() }.filter { it.isNotBlank() }.distinct().take(8)
+    }.getOrDefault(emptyList())
 }
 
 @Suppress("DEPRECATION")

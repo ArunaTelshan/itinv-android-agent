@@ -241,7 +241,7 @@ object ItinvApps {
         (wasKept - wantKeep).filter { it !in kiosk }.forEach { runCatching { dpm.setUninstallBlocked(admin, it, false) } }
         wantKeep.forEach { runCatching { dpm.setUninstallBlocked(admin, it, true) }.onFailure { e -> failed.put("keep:$it", e.message ?: "failed") } }
 
-        val restr = setRestrictions(dpm, admin, doc.install, set(c, K_RESTR), kiosk.isNotEmpty())
+        val restr = setRestrictions(dpm, admin, if (ItinvLift.INSTALL in ItinvLift.now()) "" else doc.install, set(c, K_RESTR), kiosk.isNotEmpty())
         prefs(c).edit().putStringSet(K_HIDDEN, nowHidden).putStringSet(K_LOCKED, nowLocked)
             .putStringSet(K_KEPT, wantKeep).putStringSet(K_RESTR, restr).commit()
         Log.i(TAG, "applied: ${nowHidden.size} hidden, ${nowLocked.size} locked, ${failed.length()} not possible")

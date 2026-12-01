@@ -156,7 +156,10 @@ class ConfigApplier(
         persist: Boolean = true,
     ): ConfigApplyResult {
         val outcomes = linkedMapOf<String, String>()
-        for ((key, enabled) in doc.policies) {
+        // IT Inventory: what IT allowed for a while on the device itself
+        val lifted = com.mdmesh.core.itinv.ItinvLift.now()
+        for ((key, wanted) in doc.policies) {
+            val enabled = wanted || key in lifted
             // Fail closed: a check that threw is a failure (retried), not an unsupported key (final).
             val errored = toggles.errors[key]
             outcomes["$POLICIES$key"] = if (errored != null) {

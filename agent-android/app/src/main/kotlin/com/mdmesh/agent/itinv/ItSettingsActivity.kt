@@ -3,8 +3,8 @@ package com.mdmesh.agent.itinv
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Bundle
-import android.provider.Settings
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -22,8 +23,12 @@ import com.mdmesh.agent.R
 import com.mdmesh.agent.remote.RemoteScreen
 import com.mdmesh.core.command.CommandHandler
 import com.mdmesh.core.command.CommandResults
+import com.mdmesh.core.command.handlers.ItinvWifi
 import com.mdmesh.core.itinv.ItinvApps
+import com.mdmesh.core.itinv.ItinvLift
 import com.mdmesh.core.itinv.ItinvUnlock
+import com.mdmesh.core.store.SharedPrefsConfigStateStore
+import com.mdmesh.core.telemetry.EventLog
 import com.mdmesh.core.sync.CheckInWorker
 import com.mdmesh.proto.CommandEnvelope
 import com.mdmesh.proto.CommandResult
@@ -34,6 +39,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
@@ -46,6 +52,7 @@ class ItSettingsActivity : ComponentActivity() {
     private lateinit var root: LinearLayout
     private var shownOpen: Boolean? = null
     private var expanded: String? = null
+    private var wifiOpen = false
     private var timer: TextView? = null
     private var number: TextView? = null
 
@@ -107,9 +114,8 @@ class ItSettingsActivity : ComponentActivity() {
         timer = text("")
         root.addView(timer)
         root.addView(button(getString(R.string.it_lock_now), R.style.Widget_MdmAgent_Button_Outlined) { ItinvUnlock.lock(); draw() })
-        root.addView(button(getString(R.string.it_wifi), R.style.Widget_MdmAgent_Button_Outlined) {
-            runCatching { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
-        })
+        drawWifi()
+        drawLifts()
         root.addView(text(getString(R.string.it_apps), R.style.TextAppearance_MdmAgent_TitleMedium))
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(list, MATCH_PARENT, WRAP_CONTENT)
@@ -118,6 +124,88 @@ class ItSettingsActivity : ComponentActivity() {
             list.removeAllViews()
             apps.forEach { list.addView(row(it), MATCH_PARENT, WRAP_CONTENT) }
         }
+    }
+
+    /** Join another network: works while people may not change Wi-Fi, and in a kiosk. */
+    private fun drawWifi() {
+        root.addView(button(getString(R.string.it_wifi_join), R.style.Widget_MdmAgent_Button_Outlined) { wifiOpen = !wifiOpen; draw() })
+        if (!wifiOpen) return
+        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        val name = field(R.string.it_wifi_name, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, 32)
+        val pass = field(R.string.it_wifi_pass, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, 63)
+        val wpa3 = CheckBox(this).apply { setText(R.string.it_wifi_wpa3) }
+        val hidden = CheckBox(this).apply { setText(R.string.it_wifi_hidden) }
+        ItinvWifi.nearby(wm).forEach { n -> root.addView(button(n, R.style.Widget_MdmAgent_Button_Text) { name.setText(n); pass.requestFocus() }) }
+        listOf(name, pass, wpa3, hidden).forEach { root.addView(it, MATCH_PARENT, WRAP_CONTENT) }
+        val say = text("")
+        root.addView(button(getString(R.string.it_wifi_go)) {
+            val ssid = name.text.toString().trim()
+            val pw = pass.text.toString()
+            val sec = if (pw.isEmpty()) "NONE" else if (wpa3.isChecked) "WPA3" else "WPA"
+            when {
+                !ItinvUnlock.isOpen(this) -> draw()
+                ssid.isEmpty() || ssid.length > 32 || (pw.isNotEmpty() && pw.length !in 8..63) -> say.setText(R.string.it_wifi_bad)
+                else -> {
+                    say.setText(R.string.it_wifi_trying)
+                    lifecycleScope.launch { join(wm, ssid, sec, pw, hidden.isChecked); if (ItinvUnlock.isOpen(this@ItSettingsActivity)) say.text = joined(wm, ssid) }
+                }
+            }
+        })
+        root.addView(say)
+    }
+
+    private suspend fun join(wm: WifiManager, ssid: String, sec: String, pw: String, hidden: Boolean) = withContext(Dispatchers.IO) {
+        val c = applicationContext
+        // a policy that keeps Wi-Fi off must not switch it off again at once
+        if (SharedPrefsConfigStateStore(c).let { it.delivered ?: it.load() }?.policies?.get("wifiRadio") == false) ItinvLift.set(c, "wifiRadio", true, ItinvUnlock.ref())
+        if (runCatching { ItinvWifi.join(wm, ssid, sec, pw, hidden) }.getOrDefault(false)) {
+            EventLog(c).record("itinvWifi", JSONObject().put("s", ssid).put("u", ItinvUnlock.ref()).toString())
+        }
+    }
+
+    /** Whether it is connected now (up to 20 s for the network to answer). */
+    private suspend fun joined(wm: WifiManager, ssid: String): String {
+        for (i in 0 until 20) {
+            delay(1000)
+            @Suppress("DEPRECATION")
+            val info = runCatching { wm.connectionInfo }.getOrNull()
+            if (info != null && info.networkId != -1 && info.ssid?.trim('"') in listOf(ssid, "<unknown ssid>") && info.ipAddress != 0) {
+                CheckInWorker.scheduleAfterCurrent(applicationContext)
+                return getString(R.string.it_wifi_ok)
+            }
+        }
+        return getString(R.string.it_wifi_no)
+    }
+
+    /** What policies block here, each for an hour. */
+    private fun drawLifts() {
+        val doc = SharedPrefsConfigStateStore(applicationContext).let { it.delivered ?: it.load() }
+        val keys = ItinvLift.KEYS.filter { doc?.policies?.get(it) == false }.toMutableList()
+        if (ItinvApps.doc(this)?.install.orEmpty().isNotEmpty()) keys += ItinvLift.INSTALL
+        if (keys.isEmpty()) return
+        root.addView(text(getString(R.string.it_lifts), R.style.TextAppearance_MdmAgent_TitleMedium))
+        val left = ItinvLift.left()
+        val names = mapOf(
+            "wifi" to R.string.it_lift_wifi, "wifiRadio" to R.string.it_lift_radio, "bluetooth" to R.string.it_lift_bt,
+            "locationServices" to R.string.it_lift_loc, "usbStorage" to R.string.it_lift_usb, "camera" to R.string.it_lift_cam,
+            "screenshots" to R.string.it_lift_shot, ItinvLift.INSTALL to R.string.it_lift_install,
+        )
+        keys.forEach { k ->
+            val ms = left[k]
+            val label = getString(names.getValue(k))
+            root.addView(
+                button(
+                    if (ms != null) getString(R.string.it_lift_end, label, (ms + 59_999) / 60_000) else getString(R.string.it_lift_do, label),
+                    R.style.Widget_MdmAgent_Button_Outlined,
+                ) { change { ItinvLift.set(applicationContext, k, ms == null, ItinvUnlock.ref()) } },
+            )
+        }
+    }
+
+    private fun field(hint: Int, type: Int, max: Int) = EditText(this, null, 0, R.style.Widget_MdmAgent_EditText).apply {
+        setHint(hint)
+        inputType = type
+        filters = arrayOf(InputFilter.LengthFilter(max))
     }
 
     private fun row(a: ItinvApps.AppState): View {
@@ -219,7 +307,10 @@ class ItinvAppsAlarm : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
         Thread {
-            try { ItinvApps.reapply(context.applicationContext) } finally { pending.finish() }
+            try {
+                if (intent.action == "com.itinventory.agent.LIFT_END") ItinvLift.apply(context.applicationContext)
+                else ItinvApps.reapply(context.applicationContext)
+            } finally { pending.finish() }
         }.start()
     }
 }

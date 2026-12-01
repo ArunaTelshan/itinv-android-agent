@@ -143,6 +143,26 @@ class KioskLauncherActivity : ComponentActivity() {
         }
     }
 
+    /** IT Inventory: 7 taps in the top-left corner within 3 seconds open the IT settings (they ask for IT's unlock). */
+    private val itTaps = ArrayDeque<Long>()
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            val corner = 72 * resources.displayMetrics.density
+            if (ev.rawX <= corner && ev.rawY <= corner * 1.5f) {
+                itTaps.addLast(ev.eventTime)
+                while (itTaps.size > 7) itTaps.removeFirst()
+                if (itTaps.size == 7 && ev.eventTime - itTaps.first() <= 3000 && com.mdmesh.core.itinv.ItinvUnlock.available(this)) {
+                    itTaps.clear()
+                    startActivity(Intent(this, com.mdmesh.agent.itinv.ItSettingsActivity::class.java))
+                }
+            } else {
+                itTaps.clear()
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         dialogs.restore(savedInstanceState)
