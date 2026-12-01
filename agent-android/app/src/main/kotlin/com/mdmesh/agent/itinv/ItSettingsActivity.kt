@@ -300,12 +300,15 @@ class ItSettingsActivity : ComponentActivity() {
             a.locked -> getString(R.string.it_state_locked)
             else -> getString(R.string.it_state_allowed)
         }
-        val more = listOfNotNull(a.hours.ifEmpty { null }?.let { getString(R.string.it_state_hours, it) }, if (a.byPolicy) getString(R.string.it_by_policy) else null)
+        val more = listOfNotNull(
+            if (a.run) getString(if (a.batteryLimited) R.string.it_state_battery else R.string.it_state_run) else null,
+            a.hours.ifEmpty { null }?.let { getString(R.string.it_state_hours, it) }, if (a.byPolicy) getString(R.string.it_by_policy) else null,
+        )
         return (listOf(s) + more).joinToString(" · ")
     }
 
     private fun stateColor(a: ItinvApps.AppState) = when {
-        a.tempUntil > 0 -> R.color.mdm_warn_ink
+        a.tempUntil > 0 || a.batteryLimited -> R.color.mdm_warn_ink
         a.hidden || a.locked -> R.color.mdm_alert_ink
         else -> R.color.mdm_secondary
     }
@@ -334,6 +337,13 @@ class ItSettingsActivity : ComponentActivity() {
             }
         } else {
             add(R.string.it_do_launch) { launchApp(a.pkg) }
+        }
+        if (a.run) {
+            add(R.string.it_do_battery) {
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", a.pkg, null)))
+                }
+            }
         }
         if (canChange(a)) {
             if (!a.locked) add(R.string.it_do_lock) { change { ItinvApps.setLocal(applicationContext, a.pkg, "lock", ItinvUnlock.ref()) } }

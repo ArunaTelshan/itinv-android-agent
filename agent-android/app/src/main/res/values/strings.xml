@@ -183,4 +183,8 @@
     <string name="it_lift_again">Block again</string>
     <string name="pol_hours">Apps with opening hours: %1$d</string>
     <string name="pol_settings">The Settings app is locked</string>
+    <string name="it_state_run">kept running</string>
+    <string name="it_state_battery">battery use is limited</string>
+    <string name="it_do_battery">App info (battery use)</string>
+    <string name="pol_run">Apps that can\'t be stopped: %1$d</string>
 </resources>

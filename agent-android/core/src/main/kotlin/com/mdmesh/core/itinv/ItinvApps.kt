@@ -30,6 +30,9 @@ import org.json.JSONObject
  *    "allow".
  *  - mode "only": every other app a person could open is hidden, also ones installed later. "list": others are left alone.
  *  - keep: packages that can't be uninstalled.
+ *  - run: apps that must keep running: people can't force stop them, clear their data or uninstall them, and Android and
+ *    phone makers leave them out of their own background limits (Android 11+). A person can still change an app's battery
+ *    use: Android lets no one block that, so it is watched and reported ([checkBattery]).
  *  - install: "" | "unknown" (no APK files) | "block" (no installs at all; the agent's own still work, [whileInstalling]).
  *  - policy: the packages a policy decides (they can't be changed on the device for good). temp: package -> until (ms):
  *    allowed for a while whatever the rules say. it: the IT settings on the device ({minutes, change: "all" | "temp"}),
@@ -59,6 +62,8 @@ data class AppsDoc(
     val hours: Map<String, Hours> = emptyMap(),
     /** Lock the Settings app too (only while the IT settings are on). */
     val settings: Boolean = false,
+    /** Apps that must keep running. */
+    val run: List<String> = emptyList(),
 )
 
 /** [d] = weekdays (1 = Monday), [f] and [t] = minutes of the day; t before f runs past midnight. */
@@ -109,6 +114,7 @@ object ItinvApps {
     private const val K_LAST_TS = "last_ts"
     private const val K_SCREEN = "until_screen_off"
     private const val K_AUTOTIME = "auto_time"
+    private const val K_BATTERY = "battery_limited"
     private const val ASSIST = "com.itinventory.assist"
     private const val SCREEN_MS = 4L * 60 * 60_000
     private const val MAX_TEMP_MS = 7L * 24 * 60 * 60_000
@@ -224,8 +230,11 @@ object ItinvApps {
         return out
     }
 
+    /** Must keep running, and its battery use is limited. */
+    fun batteryLimited(c: Context, pkg: String): Boolean = pkg in doc(c)?.run.orEmpty() && !batteryFree(c, pkg)
+
     data class AppState(val pkg: String, val label: String, val hidden: Boolean, val locked: Boolean, val byPolicy: Boolean, val tempUntil: Long,
-        val hours: String = "", val screenOff: Boolean = false,
+        val hours: String = "", val screenOff: Boolean = false, val run: Boolean = false, val batteryLimited: Boolean = false,
     )
 
     /** The apps a person can open, and the hidden ones, for the IT settings screen. */
@@ -239,7 +248,7 @@ object ItinvApps {
         return (launchable(c) + hidden).filter { it !in prot && installed(c, it) }.map { pkg ->
             val label = info(c, pkg)?.let { runCatching { c.packageManager.getApplicationLabel(it).toString() }.getOrNull() } ?: pkg
             AppState(pkg, label, pkg in hidden, pkg in locked, pkg in doc.policy || pkg in st, temp[pkg] ?: 0L,
-                doc.hours[pkg]?.text().orEmpty(), pkg in screen && pkg in temp)
+                doc.hours[pkg]?.text().orEmpty(), pkg in screen && pkg in temp, pkg in doc.run, pkg in doc.run && !batteryFree(c, pkg))
         }.sortedWith(compareBy({ !(it.hidden || it.locked || it.tempUntil > 0) }, { it.label.lowercase() }))
     }
 
@@ -318,8 +327,21 @@ object ItinvApps {
             lock.forEach { if (it in no) failed.put(it, "Android does not allow locking it") else nowLocked += it }
         }
 
+        // apps that must keep running
+        val run = doc.run.filter { installed(c, it) }
+        doc.run.filter { it !in run && it !in doc.apps }.forEach { missing.put(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { dpm.setUserControlDisabledPackages(admin, userControlDisabled(c, doc)) }
+                .onFailure { e -> run.forEach { failed.put("run:$it", e.message ?: "failed") } }
+        } else {
+            run.forEach { failed.put("run:$it", "needs Android 11") }
+        }
+        val battery = JSONObject()
+        run.forEach { battery.put(it, batteryFree(c, it)) }
+        prefs(c).edit().putStringSet(K_BATTERY, run.filter { !batteryFree(c, it) }.toSet()).commit()
+
         // uninstall protection (a kiosk protects its own apps: leave those to it)
-        val wantKeep = doc.keep.toSet(); val wasKept = set(c, K_KEPT)
+        val wantKeep = (doc.keep + doc.run).toSet(); val wasKept = set(c, K_KEPT)
         val kiosk = runCatching { dpm.getLockTaskPackages(admin).toSet() }.getOrDefault(emptySet())
         (wasKept - wantKeep).filter { it !in kiosk }.forEach { runCatching { dpm.setUninstallBlocked(admin, it, false) } }
         wantKeep.forEach { runCatching { dpm.setUninstallBlocked(admin, it, true) }.onFailure { e -> failed.put("keep:$it", e.message ?: "failed") } }
@@ -329,7 +351,28 @@ object ItinvApps {
             .putStringSet(K_KEPT, wantKeep).putStringSet(K_RESTR, restr).commit()
         Log.i(TAG, "applied: ${nowHidden.size} hidden, ${nowLocked.size} locked, ${failed.length()} not possible")
         return JSONObject().put("rev", doc.rev).put("hidden", JSONArray(nowHidden.toList())).put("locked", JSONArray(nowLocked.toList()))
-            .put("protected", kept0).put("missing", missing).put("failed", failed)
+            .put("protected", kept0).put("missing", missing).put("failed", failed).put("battery", battery)
+    }
+
+    /** People can't stop these or clear their data: the agent, Remote Support and the apps that must keep running. */
+    fun userControlDisabled(c: Context, doc: AppsDoc? = doc(c)): List<String> =
+        (listOf(c.packageName, ASSIST) + doc?.run.orEmpty()).distinct().filter { it == c.packageName || installed(c, it) }
+
+    /** Battery use "Unrestricted" (not limited by Android). */
+    private fun batteryFree(c: Context, pkg: String): Boolean =
+        (c.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isIgnoringBatteryOptimizations(pkg) == true
+
+    /** The battery use of an app that must keep running was changed: tell IT. */
+    @Synchronized
+    fun checkBattery(c: Context) {
+        val run = doc(c)?.run.orEmpty().filter { installed(c, it) }
+        val was = set(c, K_BATTERY)
+        val now = run.filter { !batteryFree(c, it) }.toSet()
+        if (now == was.filter { it in run }.toSet()) return
+        prefs(c).edit().putStringSet(K_BATTERY, now).commit()
+        run.filter { (it in now) != (it in was) }.forEach {
+            com.mdmesh.core.telemetry.EventLog(c).record("itinvBattery", JSONObject().put("p", it).put("ok", it !in now).toString())
+        }
     }
 
     private fun suspend(dpm: DevicePolicyManager, admin: ComponentName, pkgs: List<String>, on: Boolean): Set<String> =

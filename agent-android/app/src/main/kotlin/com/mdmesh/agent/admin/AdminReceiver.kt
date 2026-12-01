@@ -122,7 +122,7 @@ class AdminReceiver : DeviceAdminReceiver() {
             val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
                 ?: return
             if (!dpm.isDeviceOwnerApp(context.packageName)) return
-            dpm.setUserControlDisabledPackages(componentName(context), listOf(context.packageName))
+            dpm.setUserControlDisabledPackages(componentName(context), com.mdmesh.core.itinv.ItinvApps.userControlDisabled(context))
         }
     }
 

@@ -80,7 +80,7 @@ class CheckInService : LifecycleService() {
             }
             // IT Inventory: apps opened until the screen goes off are closed; a changed clock moves the apps' hours
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.screenOff(applicationContext) }
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.screenOff(applicationContext); com.mdmesh.core.itinv.ItinvApps.checkBattery(applicationContext) }
             }
             if (intent?.action == Intent.ACTION_TIME_CHANGED || intent?.action == Intent.ACTION_TIMEZONE_CHANGED) {
                 lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.reapply(applicationContext) }

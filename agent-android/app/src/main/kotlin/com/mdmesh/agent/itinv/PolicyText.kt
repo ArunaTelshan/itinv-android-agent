@@ -45,6 +45,7 @@ object PolicyText {
         if (apps?.hours.orEmpty().isNotEmpty()) add(R.string.pol_hours, apps!!.hours.size)
         if (apps?.settings == true && apps.it != null) add(R.string.pol_settings)
         if (apps?.keep.orEmpty().isNotEmpty()) add(R.string.pol_keep, apps!!.keep.size)
+        if (apps?.run.orEmpty().isNotEmpty()) add(R.string.pol_run, apps!!.run.size)
         when (apps?.install) {
             "block" -> add(R.string.pol_install_block)
             "unknown" -> add(R.string.pol_install_store)
