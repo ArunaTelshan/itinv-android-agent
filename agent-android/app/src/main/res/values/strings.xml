@@ -131,4 +131,30 @@
     <string name="it_do_lock">Lock</string>
     <string name="it_do_hide">Hide</string>
     <string name="it_do_allow">Allow</string>
+
+    <!-- IT Inventory: what policies set (status screen) -->
+    <string name="pol_title">Policies</string>
+    <string name="pol_names">Applied: %1$s</string>
+    <string name="pol_blocked">Blocked: %1$s</string>
+    <string name="pol_on">Kept on: %1$s</string>
+    <string name="pol_lifted">Allowed for now: %1$s</string>
+    <string name="pol_reset">Factory reset</string>
+    <string name="pol_safe">Safe mode</string>
+    <string name="pol_kiosk_one">Kiosk: one app</string>
+    <string name="pol_kiosk_grid">Kiosk: %1$d apps</string>
+    <string name="pol_only">Only the apps your company allows can be used</string>
+    <string name="pol_hidden">Hidden apps: %1$d</string>
+    <string name="pol_locked">Locked apps: %1$d</string>
+    <string name="pol_keep">Apps that can\'t be uninstalled: %1$d</string>
+    <string name="pol_install_block">Installing apps is blocked</string>
+    <string name="pol_install_store">Apps only from an app store</string>
+    <string name="pol_perms">Permissions set for %1$d apps</string>
+    <string name="pol_wifi">Wi-Fi: %1$s</string>
+    <string name="pol_dns">Private DNS: %1$s</string>
+    <string name="pol_loc_active">Location: reported (GPS)</string>
+    <string name="pol_loc_passive">Location: last known one reported</string>
+    <string name="pol_loc_off">Location: not reported</string>
+    <string name="pol_conn_always">Connection: always</string>
+    <string name="pol_conn_adaptive">Connection: battery-friendly</string>
+    <string name="pol_start">Opens at start-up: %1$s</string>
 </resources>

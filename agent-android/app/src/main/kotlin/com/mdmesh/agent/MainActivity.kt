@@ -85,6 +85,10 @@ class MainActivity : ComponentActivity() {
         model.refresh()
         findViewById<android.view.View>(R.id.status_it).visibility =
             if (com.mdmesh.core.itinv.ItinvUnlock.available(this)) android.view.View.VISIBLE else android.view.View.GONE
+        val policies = com.mdmesh.agent.itinv.PolicyText.of(this)
+        findViewById<android.widget.TextView>(R.id.status_policies_text).text = policies
+        findViewById<android.view.View>(R.id.status_policies).visibility =
+            if (policies.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
     }
 
     /** Ask the server for its newest agent; when there is one, a check-in now makes it install at once. */

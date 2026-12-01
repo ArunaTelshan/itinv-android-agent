@@ -306,21 +306,33 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/mdm_space_16">
 
-            <TextView
-                android:id="@+id/status_update_text"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:accessibilityLiveRegion="polite"
-                android:textAppearance="@style/TextAppearance.MdmAgent.BodyMedium"
-                tools:text="@string/update_version" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/status_update"
-                style="@style/Widget.MdmAgent.Button"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/mdm_space_8"
-                android:text="@string/update_check" />
+                <TextView
+                    android:id="@+id/status_update_text"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:accessibilityLiveRegion="polite"
+                    android:textAppearance="@style/TextAppearance.MdmAgent.BodyMedium"
+                    tools:text="@string/update_version" />
+
+                <ImageButton
+                    android:id="@+id/status_update"
+                    android:layout_width="@dimen/mdm_touch_target"
+                    android:layout_height="@dimen/mdm_touch_target"
+                    android:layout_marginStart="@dimen/mdm_space_8"
+                    android:background="@drawable/mdm_icon_button"
+                    android:contentDescription="@string/update_check"
+                    android:padding="14dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_itinv_refresh"
+                    android:tint="@color/mdm_control_border" />
+            </LinearLayout>
 
             <Button
                 android:id="@+id/status_it"
@@ -330,6 +342,31 @@
                 android:layout_marginTop="@dimen/mdm_space_8"
                 android:text="@string/it_title"
                 android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- IT Inventory: what policies set here -->
+        <LinearLayout
+            android:id="@+id/status_policies"
+            style="@style/Widget.MdmAgent.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/mdm_space_16"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/pol_title"
+                android:textAppearance="@style/TextAppearance.MdmAgent.TitleMedium" />
+
+            <TextView
+                android:id="@+id/status_policies_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/mdm_space_4"
+                android:lineSpacingExtra="4dp"
+                android:textAppearance="@style/TextAppearance.MdmAgent.BodyMedium"
+                tools:text="@string/pol_only" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

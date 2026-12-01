@@ -54,7 +54,12 @@ data class AppsDoc(
     val temp: Map<String, Long> = emptyMap(),
     val ack: Long = 0,
     val it: ItDoc? = null,
+    val info: InfoDoc? = null,
 )
+
+/** For the person holding the device: the names of the policies, the Wi-Fi networks and the DNS server they set. */
+@Serializable
+data class InfoDoc(val policies: List<String> = emptyList(), val wifi: List<String> = emptyList(), val dns: String = "")
 
 /** The IT settings on the device: how long an unlock lasts, and whether rules can be changed or only suspended. */
 @Serializable
@@ -91,6 +96,7 @@ object ItinvApps {
 
     /** Packages hidden here (an app list has to ask for them by name). */
     fun hidden(c: Context): Set<String> = set(c, K_HIDDEN)
+    fun locked(c: Context): Set<String> = set(c, K_LOCKED)
 
     /** The document in force. */
     fun doc(c: Context): AppsDoc? = prefs(c).getString(K_DOC, null)
