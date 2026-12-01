@@ -78,6 +78,13 @@ class CheckInService : LifecycleService() {
             DeviceEvents.eventFor(intent?.action, isInitialStickyBroadcast)?.let { event ->
                 runCatching { eventLog.record(event) }
             }
+            // IT Inventory: apps opened until the screen goes off are closed; a changed clock moves the apps' hours
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.screenOff(applicationContext) }
+            }
+            if (intent?.action == Intent.ACTION_TIME_CHANGED || intent?.action == Intent.ACTION_TIMEZONE_CHANGED) {
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.reapply(applicationContext) }
+            }
             wake.reevaluate() // also for the initial sticky one: brings the socket up as soon as the service starts
         }
     }
@@ -104,6 +111,8 @@ class CheckInService : LifecycleService() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(android.net.ConnectivityManager.CONNECTIVITY_ACTION)
             addAction(Intent.ACTION_BATTERY_LOW)

@@ -99,7 +99,11 @@ object ItinvUnlock {
         if (!ok) {
             val tries = prefs(c).getInt(K_TRIES, 0) + 1
             prefs(c).edit().putInt(K_TRIES, tries).commit()
-            if (tries >= MAX_TRIES) { fresh(c, now); prefs(c).edit().putLong(K_WAIT, now + WAIT_MS).commit(); return Outcome.WAIT }
+            if (tries >= MAX_TRIES) {
+                EventLog(c).record("itinvWrongCode", JSONObject().put("n", tries).toString())
+                fresh(c, now); prefs(c).edit().putLong(K_WAIT, now + WAIT_MS).commit()
+                return Outcome.WAIT
+            }
             return Outcome.WRONG
         }
         fresh(c, now)

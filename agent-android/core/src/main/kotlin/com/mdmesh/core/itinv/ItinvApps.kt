@@ -55,7 +55,39 @@ data class AppsDoc(
     val ack: Long = 0,
     val it: ItDoc? = null,
     val info: InfoDoc? = null,
+    /** package -> the hours a locked or hidden app is open. */
+    val hours: Map<String, Hours> = emptyMap(),
+    /** Lock the Settings app too (only while the IT settings are on). */
+    val settings: Boolean = false,
 )
+
+/** [d] = weekdays (1 = Monday), [f] and [t] = minutes of the day; t before f runs past midnight. */
+@Serializable
+data class Hours(val d: String = "1234567", val f: Int = 0, val t: Int = 1440) {
+    fun open(now: java.util.Calendar): Boolean {
+        val day = (now.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7 + 1
+        val m = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+        val before = if (day == 1) 7 else day - 1
+        return if (f <= t) day.toString() in d && m in f until t
+        else (day.toString() in d && m >= f) || (before.toString() in d && m < t)
+    }
+
+    /** When it may change next (ms). */
+    fun next(now: java.util.Calendar): Long = listOf(f, t).flatMap { min ->
+        (0..1).map { plus ->
+            (now.clone() as java.util.Calendar).apply {
+                add(java.util.Calendar.DAY_OF_YEAR, plus)
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+                add(java.util.Calendar.MINUTE, min)
+            }.timeInMillis
+        }
+    }.filter { it > now.timeInMillis }.minOrNull() ?: (now.timeInMillis + 60 * 60_000L)
+
+    fun text(): String = "%02d:%02d–%02d:%02d".format(f / 60 % 24, f % 60, t / 60 % 24, t % 60)
+}
 
 /** For the person holding the device: the names of the policies, the Wi-Fi networks and the DNS server they set. */
 @Serializable
@@ -75,7 +107,10 @@ object ItinvApps {
     private const val K_RESTR = "restrictions"
     private const val K_LOCAL = "local"
     private const val K_LAST_TS = "last_ts"
+    private const val K_SCREEN = "until_screen_off"
+    private const val K_AUTOTIME = "auto_time"
     private const val ASSIST = "com.itinventory.assist"
+    private const val SCREEN_MS = 4L * 60 * 60_000
     private const val MAX_TEMP_MS = 7L * 24 * 60 * 60_000
 
     /** Never hidden or locked, besides what [protectedPackages] finds on this device. */
@@ -141,6 +176,31 @@ object ItinvApps {
         keepLocal(c, "t:$pkg", JSONObject().put("e", until), JSONObject().put("p", pkg).put("e", until).put("u", ref))
     }
 
+    /** Open an app until the screen goes off (at most 4 hours). */
+    @Synchronized
+    fun openUntilScreenOff(c: Context, pkg: String, ref: String) {
+        prefs(c).edit().putStringSet(K_SCREEN, set(c, K_SCREEN) + "$pkg|$ref").commit()
+        setTemp(c, pkg, System.currentTimeMillis() + SCREEN_MS, ref)
+    }
+
+    /** The screen went off (or the device started): those apps are closed again. */
+    @Synchronized
+    fun screenOff(c: Context) {
+        val open = set(c, K_SCREEN)
+        if (open.isEmpty()) return
+        prefs(c).edit().remove(K_SCREEN).commit()
+        val temp = doc(c)?.let { temps(c, it, System.currentTimeMillis()) }.orEmpty()
+        open.map { it.substringBefore('|') to it.substringAfter('|') }.filter { it.first in temp }.forEach { (pkg, ref) -> setTemp(c, pkg, 0L, ref) }
+    }
+
+    /** The Settings app (its package differs on TVs and some phones). */
+    private fun settingsPackages(c: Context): Set<String> = runCatching {
+        c.packageManager.queryIntentActivities(Intent(Settings.ACTION_SETTINGS), 0).mapNotNull { it.activityInfo?.packageName }
+            .filter { p -> p != c.packageName && (info(c, p)?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM != 0 }.toSet()
+    }.getOrDefault(emptySet())
+
+    private fun locksSettings(doc: AppsDoc) = doc.settings && doc.it != null
+
     /** Apps allowed for now: package -> until. */
     private fun temps(c: Context, doc: AppsDoc, now: Long): Map<String, Long> {
         val out = HashMap(doc.temp)
@@ -158,21 +218,28 @@ object ItinvApps {
             val pkg = k.substring(2)
             if (k.startsWith("r:") && pkg !in doc.policy) local.optJSONObject(k)?.optString("r")?.let { out[pkg] = it }
         }
+        val now = java.util.Calendar.getInstance()
+        doc.hours.forEach { (pkg, h) -> if (h.open(now)) out[pkg] = "allow" }
         temps(c, doc, System.currentTimeMillis()).keys.forEach { out[it] = "allow" }
         return out
     }
 
-    data class AppState(val pkg: String, val label: String, val hidden: Boolean, val locked: Boolean, val byPolicy: Boolean, val tempUntil: Long)
+    data class AppState(val pkg: String, val label: String, val hidden: Boolean, val locked: Boolean, val byPolicy: Boolean, val tempUntil: Long,
+        val hours: String = "", val screenOff: Boolean = false,
+    )
 
     /** The apps a person can open, and the hidden ones, for the IT settings screen. */
     fun list(c: Context): List<AppState> {
         val doc = doc(c) ?: AppsDoc()
         val hidden = set(c, K_HIDDEN); val locked = set(c, K_LOCKED)
         val temp = temps(c, doc, System.currentTimeMillis())
-        val prot = protectedPackages(c, dpm(c))
+        val st = if (locksSettings(doc)) settingsPackages(c) else emptySet()
+        val prot = protectedPackages(c, dpm(c)) - st
+        val screen = set(c, K_SCREEN).map { it.substringBefore('|') }.toSet()
         return (launchable(c) + hidden).filter { it !in prot && installed(c, it) }.map { pkg ->
             val label = info(c, pkg)?.let { runCatching { c.packageManager.getApplicationLabel(it).toString() }.getOrNull() } ?: pkg
-            AppState(pkg, label, pkg in hidden, pkg in locked, pkg in doc.policy, temp[pkg] ?: 0L)
+            AppState(pkg, label, pkg in hidden, pkg in locked, pkg in doc.policy || pkg in st, temp[pkg] ?: 0L,
+                doc.hours[pkg]?.text().orEmpty(), pkg in screen && pkg in temp)
         }.sortedWith(compareBy({ !(it.hidden || it.locked || it.tempUntil > 0) }, { it.label.lowercase() }))
     }
 
@@ -206,7 +273,14 @@ object ItinvApps {
         val hide = LinkedHashSet<String>()
         val lock = LinkedHashSet<String>()
         val rules = rules(c, doc)
-        schedule(c, temps(c, doc, System.currentTimeMillis()).values.minOrNull())
+        val cal = java.util.Calendar.getInstance()
+        schedule(c, (temps(c, doc, System.currentTimeMillis()).values + doc.hours.values.map { it.next(cal) }).minOrNull())
+        // hours need a clock people can't change
+        val autoTime = doc.hours.isNotEmpty()
+        if (autoTime != prefs(c).getBoolean(K_AUTOTIME, false)) {
+            @Suppress("DEPRECATION")
+            runCatching { dpm.setAutoTimeRequired(admin, autoTime) }.onSuccess { prefs(c).edit().putBoolean(K_AUTOTIME, autoTime).commit() }
+        }
         rules.forEach { (pkg, rule) -> if (rule == "hide") hide += pkg else if (rule == "lock") lock += pkg }
         if (doc.mode == "only") {
             (launchable(c) + set(c, K_HIDDEN)).forEach { if (it !in rules && it !in prot) hide += it }
@@ -220,6 +294,9 @@ object ItinvApps {
                 if (pkg in rules) missing.put(pkg)
             }
         }
+
+        // the Settings app, only while IT has a way in on the device itself
+        if (locksSettings(doc)) settingsPackages(c).forEach { if (rules[it] != "allow") lock += it }
 
         // take back what is not wanted any more
         val wasHidden = set(c, K_HIDDEN); val wasLocked = set(c, K_LOCKED)

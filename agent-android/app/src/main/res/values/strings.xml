@@ -87,7 +87,7 @@
     <string name="update_check">Check for updates</string>
     <string name="update_checking">Checking…</string>
     <string name="update_none">Version %1$s is the newest.</string>
-    <string name="update_found">Version %1$s found. It installs by itself in a few minutes, unless your IT team holds updates back.</string>
+    <string name="update_found">Version %1$s found. It is being downloaded now and installs by itself, unless your IT team holds updates back. The app closes for a moment.</string>
     <string name="update_failed">Could not reach the server. Check the internet connection and try again.</string>
     <string name="it_title">IT settings</string>
     <string name="it_off">IT settings are switched off for this device.</string>
@@ -109,9 +109,6 @@
     <string name="it_wifi_trying">Connecting…</string>
     <string name="it_wifi_ok">Connected.</string>
     <string name="it_wifi_no">Not connected. Check the name and password, and try again.</string>
-    <string name="it_lifts">Blocked by policy</string>
-    <string name="it_lift_do">%1$s: allow for 1 hour</string>
-    <string name="it_lift_end">%1$s: allowed, %2$d min left. Block again</string>
     <string name="it_lift_wifi">Changing Wi-Fi</string>
     <string name="it_lift_radio">Wi-Fi</string>
     <string name="it_lift_bt">Bluetooth</string>
@@ -120,12 +117,10 @@
     <string name="it_lift_cam">Camera</string>
     <string name="it_lift_shot">Screenshots</string>
     <string name="it_lift_install">Installing apps</string>
-    <string name="it_apps">Apps</string>
     <string name="it_state_allowed">Allowed</string>
     <string name="it_state_hidden">Hidden</string>
     <string name="it_state_locked">Locked</string>
     <string name="it_state_temp">Allowed until %1$s</string>
-    <string name="it_by_policy">\u0020· set by a policy</string>
     <string name="it_do_hour">Allow for 1 hour</string>
     <string name="it_do_temp_end">End the temporary permission</string>
     <string name="it_do_lock">Lock</string>
@@ -157,4 +152,35 @@
     <string name="pol_conn_always">Connection: always</string>
     <string name="pol_conn_adaptive">Connection: battery-friendly</string>
     <string name="pol_start">Opens at start-up: %1$s</string>
+
+    <!-- IT Inventory: the IT settings screen -->
+    <string name="it_tab_apps">Apps</string>
+    <string name="it_tab_wifi">Wi-Fi</string>
+    <string name="it_tab_blocked">Blocked</string>
+    <string name="it_search">Search apps</string>
+    <string name="it_f_all">All</string>
+    <string name="it_f_locked">Locked</string>
+    <string name="it_f_hidden">Hidden</string>
+    <string name="it_f_open">Open now</string>
+    <string name="it_chip">%1$s %2$d</string>
+    <string name="it_loading">Loading…</string>
+    <string name="it_none">No apps here.</string>
+    <string name="it_by_policy">set by a policy</string>
+    <string name="it_state_screen">Open until the screen goes off</string>
+    <string name="it_state_hours">open %1$s</string>
+    <string name="it_a11y_open">Open %1$s</string>
+    <string name="it_a11y_lock">Lock %1$s</string>
+    <string name="it_do_screen">Open until the screen goes off</string>
+    <string name="it_do_15">Allow for 15 minutes</string>
+    <string name="it_do_8h">Allow for 8 hours</string>
+    <string name="it_do_launch">Open</string>
+    <string name="it_wifi_help">Works while Wi-Fi is locked by a policy, and in a kiosk. The network stays saved.</string>
+    <string name="it_lift_none">No policy blocks a setting on this device.</string>
+    <string name="it_lift_help">Allow a setting a policy blocks, for an hour. It ends by itself, and when the device restarts.</string>
+    <string name="it_lift_blocked">Blocked</string>
+    <string name="it_lift_left">Allowed, %1$d min left</string>
+    <string name="it_lift_hour">Allow 1 hour</string>
+    <string name="it_lift_again">Block again</string>
+    <string name="pol_hours">Apps with opening hours: %1$d</string>
+    <string name="pol_settings">The Settings app is locked</string>
 </resources>

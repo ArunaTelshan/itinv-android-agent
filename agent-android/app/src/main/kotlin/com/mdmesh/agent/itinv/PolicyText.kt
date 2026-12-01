@@ -42,6 +42,8 @@ object PolicyText {
         val locked = ItinvApps.locked(c).size
         if (hidden > 0) add(R.string.pol_hidden, hidden)
         if (locked > 0) add(R.string.pol_locked, locked)
+        if (apps?.hours.orEmpty().isNotEmpty()) add(R.string.pol_hours, apps!!.hours.size)
+        if (apps?.settings == true && apps.it != null) add(R.string.pol_settings)
         if (apps?.keep.orEmpty().isNotEmpty()) add(R.string.pol_keep, apps!!.keep.size)
         when (apps?.install) {
             "block" -> add(R.string.pol_install_block)
