@@ -117,6 +117,7 @@
     <string name="it_lift_cam">Camera</string>
     <string name="it_lift_shot">Screenshots</string>
     <string name="it_lift_install">Installing apps</string>
+    <string name="it_lift_uninstall">Uninstalling %1$s</string>
     <string name="it_state_allowed">Allowed</string>
     <string name="it_state_hidden">Hidden</string>
     <string name="it_state_locked">Locked</string>
@@ -176,7 +177,7 @@
     <string name="it_do_launch">Open</string>
     <string name="it_wifi_help">Works while Wi-Fi is locked by a policy, and in a kiosk. The network stays saved.</string>
     <string name="it_lift_none">No policy blocks a setting on this device.</string>
-    <string name="it_lift_help">Allow a setting a policy blocks, for an hour. It ends by itself, and when the device restarts.</string>
+    <string name="it_lift_help">Allow a setting a policy blocks, for an hour. It ends by itself, and when the device restarts. An app that can't be uninstalled can be removed or reinstalled while it is allowed; then it is protected again.</string>
     <string name="it_lift_blocked">Blocked</string>
     <string name="it_lift_left">Allowed, %1$d min left</string>
     <string name="it_lift_hour">Allow 1 hour</string>

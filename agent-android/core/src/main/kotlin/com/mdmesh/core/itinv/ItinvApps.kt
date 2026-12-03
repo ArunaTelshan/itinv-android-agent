@@ -340,8 +340,9 @@ object ItinvApps {
         run.forEach { battery.put(it, batteryFree(c, it)) }
         prefs(c).edit().putStringSet(K_BATTERY, run.filter { !batteryFree(c, it) }.toSet()).commit()
 
-        // uninstall protection (a kiosk protects its own apps: leave those to it)
-        val wantKeep = (doc.keep + doc.run).toSet(); val wasKept = set(c, K_KEPT)
+        // uninstall protection (a kiosk protects its own apps: leave those to it); an app IT let go for an hour on the
+        // device itself (ItinvLift) is not protected until that ends
+        val wantKeep = (doc.keep + doc.run).toSet() - ItinvLift.uninstallAllowed(); val wasKept = set(c, K_KEPT)
         val kiosk = runCatching { dpm.getLockTaskPackages(admin).toSet() }.getOrDefault(emptySet())
         (wasKept - wantKeep).filter { it !in kiosk }.forEach { runCatching { dpm.setUninstallBlocked(admin, it, false) } }
         wantKeep.forEach { runCatching { dpm.setUninstallBlocked(admin, it, true) }.onFailure { e -> failed.put("keep:$it", e.message ?: "failed") } }
@@ -356,7 +357,7 @@ object ItinvApps {
 
     /** People can't stop these or clear their data: the agent, Remote Support and the apps that must keep running. */
     fun userControlDisabled(c: Context, doc: AppsDoc? = doc(c)): List<String> =
-        (listOf(c.packageName, ASSIST) + doc?.run.orEmpty()).distinct().filter { it == c.packageName || installed(c, it) }
+        (listOf(c.packageName, ASSIST) + (doc?.run.orEmpty() - ItinvLift.uninstallAllowed())).distinct().filter { it == c.packageName || installed(c, it) }
 
     /** Battery use "Unrestricted" (not limited by Android). */
     private fun batteryFree(c: Context, pkg: String): Boolean =

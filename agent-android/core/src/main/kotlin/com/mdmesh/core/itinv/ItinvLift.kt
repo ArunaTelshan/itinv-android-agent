@@ -14,12 +14,18 @@ import org.json.JSONObject
  * IT Inventory addition: a setting a policy blocks, allowed for a while from the IT settings on the device (for example
  * changing Wi-Fi during a network outage). Works offline; it ends by itself, and with a restart. Counted from start-up,
  * so changing the device's clock does not make it longer. ConfigApplier asks [now] each time it applies the policy.
- * Factory reset and safe mode can not be lifted.
+ * Factory reset and safe mode can not be lifted. An app a policy keeps from being uninstalled can be let go the same way
+ * (key "uninstall:<package>"), so IT can remove or reinstall it; the protection comes back when the hour ends.
  */
 object ItinvLift {
     /** Policy keys that may be lifted, and the app-install block. */
     val KEYS = listOf("wifi", "wifiRadio", "bluetooth", "locationServices", "usbStorage", "camera", "screenshots")
     const val INSTALL = "installApps"
+    /** Prefix of a key that lets one protected app be uninstalled. */
+    const val UNINSTALL = "uninstall:"
+    private val PKG = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
+
+    private fun valid(k: String) = k in KEYS || k == INSTALL || (k.startsWith(UNINSTALL) && PKG.matches(k.removePrefix(UNINSTALL)))
 
     private const val PREFS = "itinv_lift"
     private const val K_BOOT = "boot"
@@ -39,16 +45,20 @@ object ItinvLift {
         val p = prefs(c)
         if (p.getInt(K_BOOT, -1) != boot(c)) return emptyMap()
         val t = SystemClock.elapsedRealtime()
-        return (KEYS + INSTALL).associateWith { p.getLong(it, 0L) - t }.filterValues { it in 1..MAX_MS }
+        return p.all.keys.filter { it != K_BOOT && valid(it) }.associateWith { runCatching { p.getLong(it, 0L) }.getOrDefault(0L) - t }
+            .filterValues { it in 1..MAX_MS }
     }
 
     /** What is allowed right now whatever the policy says. */
     fun now(): Set<String> = left().keys
 
+    /** Protected apps that may be uninstalled right now. */
+    fun uninstallAllowed(): Set<String> = now().filter { it.startsWith(UNINSTALL) }.map { it.removePrefix(UNINSTALL) }.toSet()
+
     /** Allow [key] for an hour, or end that. */
     @Synchronized
     fun set(c: Context, key: String, on: Boolean, ref: String) {
-        if (key !in KEYS && key != INSTALL) return
+        if (!valid(key)) return
         app = c.applicationContext
         val keep = left()
         val t = SystemClock.elapsedRealtime()

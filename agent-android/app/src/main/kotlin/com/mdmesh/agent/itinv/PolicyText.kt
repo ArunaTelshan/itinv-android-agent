@@ -18,6 +18,11 @@ object PolicyText {
         "locationServices" to R.string.it_lift_loc, "factoryReset" to R.string.pol_reset, "safeBoot" to R.string.pol_safe,
     )
 
+    /** An app's name on this device, else its package name. */
+    fun appLabel(c: Context, pkg: String): String = runCatching {
+        c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
+
     fun of(c: Context): String = runCatching { lines(c).joinToString("\n") }.getOrDefault("")
 
     private fun lines(c: Context): List<String> {
@@ -34,7 +39,8 @@ object PolicyText {
         val on = listOf("wifiRadio", "locationServices").filter { p[it] == true }.map { c.getString(NAMES.getValue(it)) }
         if (on.isNotEmpty()) add(R.string.pol_on, on.joinToString(", "))
         val now = NAMES.filterKeys { p[it] == false && it in lifted }.values.map { c.getString(it) } +
-            (if (ItinvLift.INSTALL in lifted) listOf(c.getString(R.string.it_lift_install)) else emptyList())
+            (if (ItinvLift.INSTALL in lifted) listOf(c.getString(R.string.it_lift_install)) else emptyList()) +
+            ItinvLift.uninstallAllowed().map { c.getString(R.string.it_lift_uninstall, appLabel(c, it)) }
         if (now.isNotEmpty()) add(R.string.pol_lifted, now.joinToString(", "))
         doc?.kiosk?.let { k -> if (k.mode == "single") add(R.string.pol_kiosk_one) else add(R.string.pol_kiosk_grid, k.allowedPackages.size) }
         if (apps?.mode == "only") add(R.string.pol_only)

@@ -435,9 +435,13 @@ class ItSettingsActivity : ComponentActivity() {
         val doc = SharedPrefsConfigStateStore(applicationContext).let { it.delivered ?: it.load() }
         val keys = ItinvLift.KEYS.filter { doc?.policies?.get(it) == false }.toMutableList()
         if (ItinvApps.doc(this)?.install.orEmpty().isNotEmpty()) keys += ItinvLift.INSTALL
+        val left = ItinvLift.left()
+        // apps a policy keeps from being uninstalled (also one already removed while it was let go)
+        ItinvApps.doc(this)?.let { (it.keep + it.run).distinct() }.orEmpty().filter { it != packageName }
+            .filter { ItinvLift.UNINSTALL + it in left || runCatching { packageManager.getApplicationInfo(it, 0) }.isSuccess }
+            .forEach { keys += ItinvLift.UNINSTALL + it }
         if (keys.isEmpty()) { box.addView(text(getString(R.string.it_lift_none)).apply { gravity = Gravity.CENTER }); return }
         box.addView(text(getString(R.string.it_lift_help)))
-        val left = ItinvLift.left()
         val names = mapOf(
             "wifi" to R.string.it_lift_wifi, "wifiRadio" to R.string.it_lift_radio, "bluetooth" to R.string.it_lift_bt,
             "locationServices" to R.string.it_lift_loc, "usbStorage" to R.string.it_lift_usb, "camera" to R.string.it_lift_cam,
@@ -445,7 +449,8 @@ class ItSettingsActivity : ComponentActivity() {
         )
         keys.forEach { k ->
             val ms = left[k]
-            val label = getString(names.getValue(k))
+            val label = if (k.startsWith(ItinvLift.UNINSTALL)) getString(R.string.it_lift_uninstall, PolicyText.appLabel(this, k.removePrefix(ItinvLift.UNINSTALL)))
+                        else getString(names.getValue(k))
             val card = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setBackgroundResource(R.drawable.mdm_card_bg); setPadding(pad, gap, gap, gap) }
             val words = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             words.addView(text(label).apply { setPadding(0, 0, 0, 0); setTypeface(typeface, Typeface.BOLD); setTextColor(color(R.color.mdm_text)) })
