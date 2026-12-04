@@ -47,6 +47,8 @@ class AppInstallHandler(
         val sha256: String? = null,
         val runAfterInstall: Boolean = false,
         val parts: List<PartPayload> = emptyList(),
+        /** IT Inventory: an update Android refuses because the installed copy is signed by someone else replaces it. */
+        val replace: Boolean = false,
     )
 
     override suspend fun handle(command: CommandEnvelope): CommandResult {
@@ -56,7 +58,7 @@ class AppInstallHandler(
             ProtocolJson.json.decodeFromJsonElement(Payload.serializer(), payload)
         }.getOrElse { return CommandResults.failed(command, "bad payload: ${it.message}") }
 
-        val outcome = installManager.install(
+        val req =
             InstallRequest(
                 url = p.url,
                 localPath = p.localPath,
@@ -65,14 +67,20 @@ class AppInstallHandler(
                 sha256 = p.sha256,
                 runAfterInstall = p.runAfterInstall,
                 parts = p.parts.map { ApkPart(url = it.url, localPath = it.localPath, sha256 = it.sha256) },
-            ),
-        )
+            )
+        var outcome = installManager.install(req)
+        var replaced = false
+        if (p.replace && installManager.isSignatureMismatch(outcome)) {
+            outcome = installManager.replace(req)
+            replaced = outcome == InstallOutcome.Success
+        }
         return when (outcome) {
             InstallOutcome.Success -> {
                 // The install succeeded whatever the follow-up does; the server's re-send applies the rules later.
                 runCatching { afterInstall(p.packageName) }
                     .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                CommandResults.done(command)
+                if (replaced) CommandResults.done(command, "replaced: the copy on the device was signed by someone else, so it was uninstalled first")
+                else CommandResults.done(command)
             }
             is InstallOutcome.Skipped -> CommandResults.done(command, "skipped: ${outcome.reason}")
             is InstallOutcome.Failure -> CommandResults.failed(command, outcome.reason)

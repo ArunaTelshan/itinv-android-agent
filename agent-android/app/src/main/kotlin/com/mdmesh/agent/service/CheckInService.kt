@@ -60,6 +60,7 @@ class CheckInService : LifecycleService() {
     @Inject lateinit var installManager: InstallManager
     @Inject lateinit var syncStatus: SyncStatus
     @Inject lateinit var dataStores: AgentDataStores
+    @Inject lateinit var configApplier: com.mdmesh.core.config.ConfigApplier
 
     @Volatile private var started = false
     @Volatile private var interactiveUntil = 0L
@@ -80,7 +81,11 @@ class CheckInService : LifecycleService() {
             }
             // IT Inventory: apps opened until the screen goes off are closed; a changed clock moves the apps' hours
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.screenOff(applicationContext); com.mdmesh.core.itinv.ItinvApps.checkBattery(applicationContext) }
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    com.mdmesh.core.itinv.ItinvApps.screenOff(applicationContext)
+                    com.mdmesh.core.itinv.ItinvApps.checkBattery(applicationContext)
+                    com.mdmesh.core.itinv.ItinvA11y.keep(applicationContext)
+                }
             }
             if (intent?.action == Intent.ACTION_TIME_CHANGED || intent?.action == Intent.ACTION_TIMEZONE_CHANGED) {
                 lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.reapply(applicationContext) }
@@ -91,7 +96,23 @@ class CheckInService : LifecycleService() {
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.reapply(applicationContext) }
+            val pkg = intent?.data?.schemeSpecificPart
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                com.mdmesh.core.itinv.ItinvApps.reapply(applicationContext)   // also switches its accessibility service on again
+                // IT Inventory: an app installed or updated by anyone (the Play Store, the person, a reinstall) gets the
+                // policy's permission grants again; a reinstall forgets them
+                if (!pkg.isNullOrEmpty()) runCatching { configApplier.applyAfterInstall(pkg) }.onFailure { Log.w(TAG, "grants after install", it) }
+            }
+        }
+    }
+
+    // IT Inventory: an accessibility service a policy keeps on that is switched off (by the person, Android or the phone
+    // maker's battery saver) goes back on at once
+    private val a11yObserver by lazy {
+        object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvA11y.keep(applicationContext) }
+            }
         }
     }
 
@@ -125,6 +146,10 @@ class CheckInService : LifecycleService() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.mdmesh.core.itinv.ItinvApps.reapply(applicationContext) }
+        runCatching {
+            contentResolver.registerContentObserver(android.provider.Settings.Secure.getUriFor(android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), false, a11yObserver)
+            contentResolver.registerContentObserver(android.provider.Settings.Secure.getUriFor(android.provider.Settings.Secure.ACCESSIBILITY_ENABLED), false, a11yObserver)
+        }
         // Best effort: the system caps callbacks per app (API 30+ throws past it); the backoff still retries.
         runCatching { connectivity.registerDefaultNetworkCallback(networkCallback) }
             .onFailure { Log.w(TAG, "network callback not registered", it) }
@@ -226,6 +251,7 @@ class CheckInService : LifecycleService() {
     override fun onDestroy() {
         runCatching { unregisterReceiver(powerReceiver) }
         runCatching { unregisterReceiver(packageReceiver) }
+        runCatching { contentResolver.unregisterContentObserver(a11yObserver) }
         runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
         transport.stop()
         super.onDestroy()

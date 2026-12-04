@@ -217,6 +217,24 @@ class InstallManager @Inject constructor(
         Unit
     }
 
+    /**
+     * IT Inventory: Android refused an update because the installed copy is signed by someone else (an APK from another
+     * source than the one before). Only uninstalling it lets the new one in.
+     */
+    fun isSignatureMismatch(o: InstallOutcome): Boolean =
+        o is InstallOutcome.Failure && SIGNATURE_MISMATCH.containsMatchIn(o.reason)
+
+    /**
+     * IT Inventory: [req] again after removing the copy Android would not update ([isSignatureMismatch]). Never for the
+     * agent itself. The app's data on the device goes with the old copy.
+     */
+    suspend fun replace(req: InstallRequest): InstallOutcome {
+        if (req.packageName == context.packageName) return InstallOutcome.Failure(null, "the agent does not replace itself")
+        val gone = com.mdmesh.core.itinv.ItinvApps.whileUninstallAllowed(context, req.packageName) { uninstall(req.packageName) }
+        if (gone is InstallOutcome.Failure) return InstallOutcome.Failure(gone.status, "removing the copy signed by someone else failed: ${gone.reason}")
+        return install(req)
+    }
+
     /** Silently uninstalls [packageName], awaiting the platform's result. */
     @SuppressLint("MissingPermission") // Device Owner holds DELETE_PACKAGES (declared in the app)
     suspend fun uninstall(packageName: String): InstallOutcome {
@@ -377,6 +395,7 @@ class InstallManager @Inject constructor(
     }
 
     private companion object {
+        val SIGNATURE_MISMATCH = Regex("UPDATE_INCOMPATIBLE|signatures do not match|signatures don't match", RegexOption.IGNORE_CASE)
         /** How long a committed session may take to report back before the install counts as failed. */
         const val RESULT_TIMEOUT_MS = 10 * 60_000L
         const val TAG = "InstallManager"

@@ -57,6 +57,6 @@ object DeviceAction {
         "passcodeReset", "wipe", "powerMode", "locationMode", "configApply", LOCATION_OFF_KEY,
         KIOSK_CLEAR_PIN_LOCKOUT_KEY,
         // IT Inventory: Wi-Fi networks, Private DNS, device name (core/.../ItinvSettingsHandlers.kt)
-        "itinvWifi", "itinvDns", "itinvName", "itinvAutoStart", "itinvRemote", "itinvMove", "itinvApps", "itinvUnlock", "itinvAppHours", "itinvAppRun",
+        "itinvWifi", "itinvDns", "itinvName", "itinvAutoStart", "itinvRemote", "itinvMove", "itinvApps", "itinvUnlock", "itinvAppHours", "itinvAppRun", "itinvA11y",
     )
 }

@@ -33,6 +33,7 @@ import org.json.JSONObject
  *  - run: apps that must keep running: people can't force stop them, clear their data or uninstall them, and Android and
  *    phone makers leave them out of their own background limits (Android 11+). A person can still change an app's battery
  *    use: Android lets no one block that, so it is watched and reported ([checkBattery]).
+ *  - a11y: apps whose accessibility services stay switched on ([ItinvA11y]; the agent needs WRITE_SECURE_SETTINGS).
  *  - install: "" | "unknown" (no APK files) | "block" (no installs at all; the agent's own still work, [whileInstalling]).
  *  - policy: the packages a policy decides (they can't be changed on the device for good). temp: package -> until (ms):
  *    allowed for a while whatever the rules say. it: the IT settings on the device ({minutes, change: "all" | "temp"}),
@@ -64,6 +65,8 @@ data class AppsDoc(
     val settings: Boolean = false,
     /** Apps that must keep running. */
     val run: List<String> = emptyList(),
+    /** Apps whose accessibility services stay switched on (ItinvA11y). */
+    val a11y: List<String> = emptyList(),
 )
 
 /** [d] = weekdays (1 = Monday), [f] and [t] = minutes of the day; t before f runs past midnight. */
@@ -351,8 +354,10 @@ object ItinvApps {
         prefs(c).edit().putStringSet(K_HIDDEN, nowHidden).putStringSet(K_LOCKED, nowLocked)
             .putStringSet(K_KEPT, wantKeep).putStringSet(K_RESTR, restr).commit()
         Log.i(TAG, "applied: ${nowHidden.size} hidden, ${nowLocked.size} locked, ${failed.length()} not possible")
+        // accessibility services that stay on
+        val a11y = runCatching { ItinvA11y.ensure(c, doc.a11y) }.getOrElse { JSONObject() }
         return JSONObject().put("rev", doc.rev).put("hidden", JSONArray(nowHidden.toList())).put("locked", JSONArray(nowLocked.toList()))
-            .put("protected", kept0).put("missing", missing).put("failed", failed).put("battery", battery)
+            .put("protected", kept0).put("missing", missing).put("failed", failed).put("battery", battery).put("a11y", a11y)
     }
 
     /** People can't stop these or clear their data: the agent, Remote Support and the apps that must keep running. */
@@ -404,6 +409,18 @@ object ItinvApps {
      * Run one of the agent's own installs: "no installs" would stop the device owner too, so it is lifted meanwhile. An
      * agent update ends this process: the restriction comes back when the new agent starts ([reapply]).
      */
+    /** Runs [block] (an uninstall by the agent) with [pkg]'s uninstall protection lifted; the protection comes back after. */
+    suspend fun <T> whileUninstallAllowed(c: Context, pkg: String, block: suspend () -> T): T {
+        val admin = runCatching { admin(c) }.getOrNull()
+        val blocked = admin != null && runCatching { dpm(c).isUninstallBlocked(admin, pkg) }.getOrDefault(false)
+        if (blocked) runCatching { dpm(c).setUninstallBlocked(admin!!, pkg, false) }
+        try {
+            return block()
+        } finally {
+            if (blocked) runCatching { dpm(c).setUninstallBlocked(admin!!, pkg, true) }
+        }
+    }
+
     suspend fun <T> whileInstalling(c: Context, block: suspend () -> T): T {
         val admin = runCatching { admin(c) }.getOrNull()
         val lifted = admin != null && UserManager.DISALLOW_INSTALL_APPS in set(c, K_RESTR)

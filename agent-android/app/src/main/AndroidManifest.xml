@@ -50,6 +50,11 @@
         for a sideloaded DO agent, but for a Play-distributed build, scope this to explicit
         <queries> package entries (or rely on DO PackageManager APIs) instead.
     -->
+    <!-- IT Inventory: keep the accessibility services a policy names switched on (ItinvA11y). Android gives it only
+         through adb, once: adb shell pm grant com.itinventory.agent android.permission.WRITE_SECURE_SETTINGS -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
