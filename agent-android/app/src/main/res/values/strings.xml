@@ -146,6 +146,7 @@
     <string name="pol_install_store">Apps only from an app store</string>
     <string name="pol_perms">Permissions set for %1$d apps</string>
     <string name="pol_wifi">Wi-Fi: %1$s</string>
+    <string name="pol_wifi_protect">Company Wi-Fi networks are protected: their passwords are not shown or shared, and they can not be changed or forgotten</string>
     <string name="pol_dns">Private DNS: %1$s</string>
     <string name="pol_loc_active">Location: reported (GPS)</string>
     <string name="pol_loc_passive">Location: last known one reported</string>

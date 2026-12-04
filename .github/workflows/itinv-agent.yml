@@ -57,7 +57,7 @@ jobs:
       - name: Unit tests + debug build
         if: steps.ver.outputs.release != 'true'
         working-directory: agent-android
-        run: ./gradlew --no-daemon :proto:test :core:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :assist:assembleDebug
+        run: ./gradlew --no-daemon :proto:test :core:testDebugUnitTest :policy:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :assist:assembleDebug
 
       - name: Decode release keystore
         if: steps.ver.outputs.release == 'true'

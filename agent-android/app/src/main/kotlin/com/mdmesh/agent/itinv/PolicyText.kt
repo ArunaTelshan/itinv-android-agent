@@ -58,6 +58,7 @@ object PolicyText {
         }
         doc?.appPermissions.orEmpty().takeIf { it.isNotEmpty() }?.let { add(R.string.pol_perms, it.size) }
         apps?.info?.wifi.orEmpty().takeIf { it.isNotEmpty() }?.let { add(R.string.pol_wifi, it.joinToString(", ")) }
+        if (p["wifiShare"] == false) add(R.string.pol_wifi_protect)
         apps?.info?.dns.orEmpty().takeIf { it.isNotEmpty() }?.let { add(R.string.pol_dns, it) }
         when (doc?.location?.mode) {
             "active" -> add(R.string.pol_loc_active)

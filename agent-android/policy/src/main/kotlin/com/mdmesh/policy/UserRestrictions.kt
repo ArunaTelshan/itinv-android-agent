@@ -50,6 +50,9 @@ object UserRestrictions {
     /** API 33. Used by the `wifiRadio` policy (not by [forKey]: it is added only on "off"). */
     const val DISALLOW_CHANGE_WIFI_STATE = "no_change_wifi_state"
 
+    /** API 33. Used by the `wifiShare` policy: no Share / QR code (= no password) for the admin's own networks. */
+    const val DISALLOW_SHARING_ADMIN_CONFIGURED_WIFI = "no_sharing_admin_configured_wifi"
+
     /**
      * The set of `DISALLOW_*` restriction keys backing a capability, or `null` if
      * the capability is not implemented via user restrictions.
